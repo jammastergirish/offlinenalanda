@@ -6,22 +6,56 @@ Nalanda was the great university and library of ancient India. OfflineNalanda pu
 version of that on your own computer: an encyclopedia, books, maps, lessons, a private AI chat,
 and your own email, files and posts, all searchable, all offline.
 
+![The OfflineNalanda home page, showing the Library, Chat and Maps](docs/screenshots/home.png)
+
 ## What's inside
 
-- **Wikipedia and other books.** Full English Wikipedia with pictures (about 127 GB), or smaller
-  versions, plus any book from [Kiwix](https://kiwix.org)'s catalog: WikiMed, iFixit repair guides,
-  Wiktionary, Project Gutenberg, Stack Exchange sites, survival and water-treatment guides, Hindi
-  Wikipedia and more. Each one updates itself when a newer version comes out.
-- **Maps.** OpenStreetMap for the whole world, with street-level detail for the areas you choose.
-  Search for towns, streets, shops, parks and kinds of places ("cafe", "hospital"), like a map app.
-  It can't find house-number addresses or give directions.
-- **Chat.** Talk to the AI models you already run in [Ollama](https://ollama.com). Chat can look up
-  your offline Wikipedia and cite the articles it used. Conversations are saved on your Mac.
-- **Lessons.** Optional [Kolibri](https://learningequality.org/kolibri/): Khan Academy videos and
-  exercises, for children and students.
-- **Your archives.** Browse and search your Gmail and Google Drive (from
-  [Google Takeout](https://takeout.google.com)) and your X (Twitter) archive. Your files stay where
-  they are; OfflineNalanda only builds a search index.
+### Wikipedia and other books
+
+Full English Wikipedia with pictures (about 127 GB), or smaller versions, plus any book from
+[Kiwix](https://kiwix.org)'s catalog: WikiMed, iFixit repair guides, Wiktionary, Project Gutenberg,
+Stack Exchange sites, survival and water-treatment guides, Hindi Wikipedia and more. Each one
+updates itself when a newer version comes out.
+
+![A Wikipedia article about the bowline knot, shown offline in OfflineNalanda's style](docs/screenshots/wikipedia.jpg)
+
+![The Add books page, with suggested books and their sizes](docs/screenshots/books.png)
+
+### Maps
+
+OpenStreetMap for the whole world, with street-level detail for the areas you choose. Search for
+towns, streets, shops, parks and kinds of places ("cafe", "hospital"), like a map app. It can't
+find house-number addresses or give directions.
+
+![The offline map of San Francisco, with search results for cafes](docs/screenshots/maps.jpg)
+
+### Chat
+
+Talk to the AI models you already run in [Ollama](https://ollama.com). Chat can look up your
+offline Wikipedia and cite the articles it used. Conversations are saved on your Mac.
+
+![A chat answering "Why is the sky blue?" with citations from offline Wikipedia](docs/screenshots/chat.png)
+
+### Your archives
+
+Browse and search your Gmail and Google Drive (from [Google Takeout](https://takeout.google.com))
+and your X (Twitter) archive. Your files stay where they are; OfflineNalanda only builds a search index.
+
+![Gmail from Google Takeout: labels, conversations and an open email thread](docs/screenshots/mail.png)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/drive.png" alt="Google Drive from Takeout: a folder, with a Word document's text shown"></td>
+    <td><img src="docs/screenshots/x.png" alt="An X archive: posts with photos and links"></td>
+  </tr>
+</table>
+
+The screenshots use made-up demo data.
+
+### Lessons
+
+Optional [Kolibri](https://learningequality.org/kolibri/): Khan Academy videos and exercises, for
+children and students.
 
 ## Install
 
@@ -35,6 +69,8 @@ curl -LsSf https://raw.githubusercontent.com/jammastergirish/offlinenalanda/main
 This installs [uv](https://docs.astral.sh/uv/) if you don't have it, copies OfflineNalanda into
 `~/OfflineNalanda/app`, adds the `offlinenalanda` command, and opens the setup screen in your browser.
 Nothing large downloads until you press **Start**.
+
+![The setup screen: choose a Wikipedia version and see the size before anything downloads](docs/screenshots/settings.png)
 
 For Chat, install [Ollama](https://ollama.com) and pull a model, for example `ollama pull gemma3`.
 
