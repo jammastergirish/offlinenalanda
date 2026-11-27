@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Settings · OfflineNalanda</title>
+    <link rel="stylesheet" href="/static/bar.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <!--NAV-->
+    <main class="lib settings">
+      <header id="welcome" hidden>
+        <div class="dev big">नालन्दा</div>
+        <h1>Welcome to OfflineNalanda</h1>
+        <p class="muted">
+          Choose what to keep on this Mac. Nothing downloads until you press
+          <strong>Start</strong> at the bottom. You can change any of this later
+          in Settings.
+        </p>
+      </header>
+      <h1 id="plain-title">Settings</h1>
+
+      <section class="card set">
+        <h2>Wikipedia</h2>
+        <p class="sub">
+          English Wikipedia, kept up to date whenever the Mac is online.
+        </p>
+        <div id="wiki" class="choices"></div>
+        <p class="small muted" id="wikinote" hidden>
+          Switching deletes the version you have now. OfflineNalanda then downloads the
+          new one.
+        </p>
+      </section>
+
+      <section class="card set">
+        <h2>More books</h2>
+        <p class="sub">
+          Medical guides, repair manuals, dictionaries, travel guides, classic
+          books and more.
+        </p>
+        <ul class="setlist" id="books"></ul>
+        <a class="btn" href="/library/add">Choose books…</a>
+      </section>
+
+      <section class="card set">
+        <h2>Maps</h2>
+        <p class="sub">
+          A world map (about 45 MB) is always included. Add street-level detail
+          where you need it.
+        </p>
+        <ul class="setlist" id="areas"></ul>
+        <a class="btn" href="/maps">Choose areas on the map…</a>
+        <label class="toggle"
+          ><input type="checkbox" id="world" /> The whole world in street-level
+          detail (about 140 GB)</label
+        >
+      </section>
+
+      <section class="card set">
+        <h2>Lessons</h2>
+        <p class="sub">
+          Kolibri: Khan Academy videos and exercises, with progress tracking.
+          Useful for children and students.
+        </p>
+        <label class="toggle"
+          ><input type="checkbox" id="kolibri" /> Install Kolibri</label
+        >
+        <p class="small muted">
+          After it installs, you choose which courses to download inside
+          Kolibri.
+        </p>
+      </section>
+
+      <section class="card set">
+        <h2>Running OfflineNalanda</h2>
+        <p class="sub">OfflineNalanda runs only when you start it. You can have it start by itself when you log in.</p>
+        <label class="toggle"><input type="checkbox" id="login" /> Start OfflineNalanda when I log in to this Mac</label>
+        <div class="actions" id="quitbox"><button class="btn" id="quit">Quit OfflineNalanda</button></div>
+        <p class="small muted">To start it again later, run <code>offlinenalanda start</code>.</p>
+      </section>
+
+      <section class="card set">
+        <h2>Updates</h2>
+        <label class="field"
+          >Check for new versions
+          <select id="every">
+            <option value="24">Every day</option>
+            <option value="168">Every week</option>
+            <option value="720">Every month</option>
+            <option value="0">Only when I ask</option>
+          </select>
+        </label>
+        <label class="field"
+          >Always leave this much disk free
+          <select id="free">
+            <option value="10">10 GB</option>
+            <option value="20">20 GB</option>
+            <option value="50">50 GB</option>
+            <option value="100">100 GB</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="card set">
+        <h2>Chat</h2>
+        <label class="field"
+          >Ollama address
+          <input id="ollama" spellcheck="false" />
+        </label>
+      </section>
+
+      <section class="card set">
+        <h2>Storage</h2>
+        <ul class="setlist" id="storage"></ul>
+        <p class="small muted" id="home"></p>
+      </section>
+
+      <div class="start" id="startbox" hidden>
+        <p id="total" class="muted"></p>
+        <button class="btn primary" id="start">Start</button>
+      </div>
+      <p class="saved" id="saved" hidden>Saved</p>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const size = (b) =>
+        !b
+          ? ""
+          : b >= 1e9
+            ? (b / 1e9).toFixed(1) + " GB"
+            : Math.max(1, Math.round(b / 1e6)) + " MB";
+      const welcome = new URLSearchParams(location.search).has("welcome");
+      let s = null;
+
+      function draw() {
+        $("welcome").hidden = s.setup_done;
+        $("plain-title").hidden = !s.setup_done;
+        $("startbox").hidden = s.setup_done;
+
+        $("wiki").innerHTML = s.wiki_choices
+          .map(
+            (c) => `
+          <label class="choice${c.id === s.wikipedia ? " on" : ""}">
+            <input type="radio" name="wiki" value="${c.id}" ${c.id === s.wikipedia ? "checked" : ""} />
+            <span>${esc(c.label)}</span><span class="muted">${size(c.size)}</span>
+          </label>`,
+          )
+          .join("");
+
+        $("books").innerHTML = s.books.length
+          ? s.books
+              .map(
+                (b) =>
+                  `<li><span>${esc(b.title)}</span><span class="muted">${size(b.size)}${b.installed ? "" : " · queued"}</span></li>`,
+              )
+              .join("")
+          : '<li class="muted">None yet</li>';
+
+        $("areas").innerHTML = s.maps.world_detail
+          ? '<li class="muted">The whole world is in detail.</li>'
+          : s.maps.areas.length
+            ? s.maps.areas
+                .map((a) => `<li><span>${esc(a.name)}</span></li>`)
+                .join("")
+            : '<li class="muted">No detailed areas yet</li>';
+        $("world").checked = s.maps.world_detail;
+        $("kolibri").checked = s.kolibri;
+        $("login").checked = s.start_at_login;
+        $("quitbox").hidden = !s.setup_done;
+        $("every").value = String(s.check_every_hours);
+        $("free").value = String(s.keep_free_gb);
+        if (document.activeElement !== $("ollama"))
+          $("ollama").value = s.ollama_url;
+
+        const st = s.storage;
+        $("storage").innerHTML =
+          Object.entries(st)
+            .filter(([k]) => k !== "free")
+            .map(
+              ([k, v]) =>
+                `<li><span>${esc(k)}</span><span class="muted">${size(v) || "nothing yet"}</span></li>`,
+            )
+            .join("") +
+          `<li><span>Free on this disk</span><span class="muted">${size(st.free)}</span></li>`;
+        $("home").textContent = `Everything lives in ${s.home}`;
+
+        const wiki =
+          s.wiki_choices.find((c) => c.id === s.wikipedia)?.size || 0;
+        const books = s.books.reduce((t, b) => t + b.size, 0);
+        const total = wiki + books + 45e6 + (s.maps.world_detail ? 140e9 : 0);
+        $("total").textContent =
+          `About ${size(total)} to download${s.maps.areas.length && !s.maps.world_detail ? ", plus your map areas" : ""}.`;
+      }
+
+      async function load() {
+        s = await (await fetch("/api/settings")).json();
+        draw();
+      }
+
+      let savedTimer;
+      async function save(change) {
+        s = await (
+          await fetch("/api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(change),
+          })
+        ).json();
+        draw();
+        $("saved").hidden = false;
+        clearTimeout(savedTimer);
+        savedTimer = setTimeout(() => ($("saved").hidden = true), 1500);
+      }
+
+      $("wiki").addEventListener("change", (e) => {
+        const v = e.target.value;
+        const hasOne = s.wikipedia !== "none" && s.setup_done;
+        if (
+          hasOne &&
+          !confirm(
+            "Switch Wikipedia? The version you have now is deleted, and the new one downloads in the background.",
+          )
+        ) {
+          draw();
+          return;
+        }
+        save({ wikipedia: v });
+      });
+      $("world").onchange = () => {
+        if (
+          $("world").checked &&
+          !confirm(
+            "Download the whole world in street-level detail? It needs about 140 GB.",
+          )
+        ) {
+          $("world").checked = false;
+          return;
+        }
+        save({ world_detail: $("world").checked });
+      };
+      $("login").onchange = () => save({ start_at_login: $("login").checked });
+      $("quit").onclick = async () => {
+        if (!confirm("Quit OfflineNalanda? Downloads pause until you start it again.")) return;
+        await fetch("/api/quit", { method: "POST", body: "{}" });
+        document.querySelector("main").innerHTML = '<h1>OfflineNalanda has quit</h1><p class="muted">Start it again with <code>offlinenalanda start</code>.</p>';
+      };
+      $("kolibri").onchange = () => save({ kolibri: $("kolibri").checked });
+      $("every").onchange = () =>
+        save({ check_every_hours: +$("every").value });
+      $("free").onchange = () => save({ keep_free_gb: +$("free").value });
+      $("ollama").onchange = () =>
+        save({ ollama_url: $("ollama").value.trim() });
+      $("start").onclick = async () => {
+        await save({ setup_done: true });
+        location.href = "/";
+      };
+
+      load();
+    </script>
+  </body>
+</html>

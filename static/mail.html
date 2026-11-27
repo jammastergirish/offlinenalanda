@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mail · OfflineNalanda</title>
+    <link rel="stylesheet" href="/static/bar.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body class="app-page">
+    <!--NAV-->
+    <div class="mail">
+      <aside class="mail-labels" id="labels"></aside>
+      <section class="mail-list">
+        <form id="sform" class="mail-search">
+          <input id="q" placeholder="Search mail…" autocomplete="off" />
+        </form>
+        <div id="threads"></div>
+        <button class="btn more" id="more" hidden>Load more</button>
+      </section>
+      <section class="mail-read" id="read">
+        <p class="muted center">Choose a conversation</p>
+      </section>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const id = new URLSearchParams(location.search).get("id");
+      const api = (p) => fetch(`/api/archives/${id}${p}`).then((r) => r.json());
+      const size = (b) =>
+        b >= 1e6
+          ? (b / 1e6).toFixed(1) + " MB"
+          : Math.max(1, Math.round(b / 1e3)) + " KB";
+      const name = (from) =>
+        (from.match(/^\s*"?([^"<]+?)"?\s*</) || [, from])[1];
+      function when(t, long) {
+        if (!t) return "";
+        const d = new Date(t * 1000),
+          now = new Date();
+        if (long)
+          return d.toLocaleString(undefined, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          });
+        return d.getFullYear() === now.getFullYear()
+          ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+          : d.toLocaleDateString(undefined, {
+              year: "numeric",
+              month: "short",
+              day: "numeric",
+            });
+      }
+
+      // Gmail's system labels, in Gmail's order, with friendlier names.
+      const SYSTEM = [
+        ["Inbox", "Inbox"],
+        ["Starred", "Starred"],
+        ["Important", "Important"],
+        ["Sent", "Sent"],
+        ["Drafts", "Drafts"],
+        ["Archived", "Archived"],
+        ["Spam", "Spam"],
+        ["Trash", "Trash"],
+      ];
+      let label = "",
+        page = 0,
+        open = null;
+
+      async function loadLabels() {
+        const { labels } = await api("/labels");
+        const counts = Object.fromEntries(labels.map((l) => [l.label, l.n]));
+        const sys = SYSTEM.filter(([k]) => counts[k]).map(([k, v]) => [
+          k,
+          v,
+          counts[k],
+        ]);
+        const sysKeys = new Set(
+          SYSTEM.map(([k]) => k).concat(["Opened", "Unread"]),
+        );
+        const user = labels
+          .filter(
+            (l) => !sysKeys.has(l.label) && !l.label.startsWith("Category "),
+          )
+          .map((l) => [l.label, l.label, l.n]);
+        const cats = labels
+          .filter((l) => l.label.startsWith("Category "))
+          .map((l) => [l.label, l.label.replace("Category ", ""), l.n]);
+        const item = ([k, v, n]) =>
+          `<a href="#" data-label="${esc(k)}" class="${k === label ? "on" : ""}"><span>${esc(v)}</span><span class="muted">${n.toLocaleString()}</span></a>`;
+        $("labels").innerHTML =
+          item(["", "All mail", labels.length ? "" : 0]).replace(
+            '<span class="muted"></span>',
+            "",
+          ) +
+          sys.map(item).join("") +
+          (cats.length
+            ? '<div class="group">Categories</div>' + cats.map(item).join("")
+            : "") +
+          (user.length
+            ? '<div class="group">Labels</div>' + user.map(item).join("")
+            : "");
+      }
+
+      async function loadThreads(append) {
+        if (!append) page = 0;
+        const qs = new URLSearchParams({ q: $("q").value, label, page });
+        const { threads, more } = await api("/threads?" + qs);
+        const html = threads
+          .map(
+            (
+              t,
+            ) => `<a href="#" class="thread${t.thread === open ? " on" : ""}" data-thread="${esc(t.thread)}">
+            <div class="top"><b>${esc(name(t.sender))}</b>${t.n > 1 ? ` <span class="muted">${t.n}</span>` : ""}<span class="muted date">${when(t.date)}</span></div>
+            <div class="subj">${esc(t.subject || "(no subject)")}${t.files ? " 📎" : ""}</div>
+            <div class="snip muted">${esc(t.snippet)}</div></a>`,
+          )
+          .join("");
+        $("threads").innerHTML = append
+          ? $("threads").innerHTML + html
+          : html || '<p class="muted center">No emails here</p>';
+        $("more").hidden = !more;
+      }
+
+      async function openThread(thread) {
+        open = thread;
+        document
+          .querySelectorAll(".thread")
+          .forEach((el) =>
+            el.classList.toggle("on", el.dataset.thread === thread),
+          );
+        const { messages } = await api("/thread/" + encodeURIComponent(thread));
+        $("read").innerHTML =
+          `<h2 class="subject">${esc(messages[0]?.subject || "(no subject)")}</h2>` +
+          messages
+            .map(
+              (
+                m,
+                i,
+              ) => `<article class="email${i === messages.length - 1 ? " open" : ""}" data-msg="${m.id}">
+              <header><b>${esc(name(m.sender))}</b> <span class="muted small">${esc(m.sender.match(/<(.+)>/)?.[1] || "")}</span>
+              <span class="muted small date">${when(m.date, true)}</span></header>
+              <div class="body"></div></article>`,
+            )
+            .join("");
+        const last = $("read").querySelector(".email.open");
+        if (last) showMessage(last);
+        $("read").scrollTop = 0;
+      }
+
+      async function showMessage(el) {
+        el.classList.add("open");
+        const box = el.querySelector(".body");
+        if (box.dataset.loaded) return;
+        box.dataset.loaded = 1;
+        const m = await api("/msg/" + el.dataset.msg);
+        const atts = m.attachments
+          .map(
+            (a) =>
+              `<a class="chip" href="/archives/${id}/msg/${m.id}/part/${a.i}" target="_blank">📎 ${esc(a.name)} <span class="muted">${size(a.size)}</span></a>`,
+          )
+          .join("");
+        box.innerHTML = `<div class="small muted">To: ${esc(m.to)}${m.cc ? "<br>Cc: " + esc(m.cc) : ""}</div>
+          <div class="text">${esc(m.text).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noreferrer">$1</a>')}</div>
+          ${m.has_html ? `<button class="btn small-btn" data-html="${m.id}">Show original formatting</button>` : ""}
+          ${atts ? `<div class="chips">${atts}</div>` : ""}`;
+      }
+
+      document.body.addEventListener("click", (e) => {
+        const l = e.target.closest("[data-label]");
+        const t = e.target.closest("[data-thread]");
+        const h = e.target.closest("[data-html]");
+        const em = e.target.closest(".email header");
+        if (l) {
+          e.preventDefault();
+          label = l.dataset.label;
+          loadLabels();
+          loadThreads();
+        }
+        if (t) {
+          e.preventDefault();
+          openThread(t.dataset.thread);
+        }
+        if (em) showMessage(em.parentElement);
+        if (h) {
+          // The original email runs in a locked-down frame: no scripts, nothing loaded from the internet.
+          const f = document.createElement("iframe");
+          f.className = "email-html";
+          f.sandbox = "allow-popups allow-popups-to-escape-sandbox";
+          f.src = `/archives/${id}/msg/${h.dataset.html}/html`;
+          f.onload = () => {
+            try {
+              f.style.height = f.contentDocument.body.scrollHeight + 30 + "px";
+            } catch {
+              f.style.height = "70vh";
+            }
+          };
+          h.replaceWith(f);
+          f.insertAdjacentHTML(
+            "beforebegin",
+            '<p class="small muted">Images from the internet are blocked.</p>',
+          );
+          f.previousElementSibling.previousElementSibling?.remove(); // hide the plain-text version
+        }
+      });
+      $("more").onclick = () => {
+        page++;
+        loadThreads(true);
+      };
+      let timer;
+      $("q").addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => loadThreads(), 250);
+      });
+      $("sform").onsubmit = (e) => {
+        e.preventDefault();
+        loadThreads();
+      };
+
+      loadLabels();
+      loadThreads();
+    </script>
+  </body>
+</html>

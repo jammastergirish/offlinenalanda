@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X archive · OfflineNalanda</title>
+    <link rel="stylesheet" href="/static/bar.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <!--NAV-->
+    <main class="lib xarc">
+      <div class="lib-head"><h1 id="who">X archive</h1></div>
+      <nav class="tabs" id="tabs">
+        <a href="#" data-tab="tweets" class="on">Posts</a>
+        <a href="#" data-tab="media">Media</a>
+        <a href="#" data-tab="replies">Posts and replies</a>
+        <a href="#" data-tab="likes">Likes</a>
+        <a href="#" data-tab="dms">Messages</a>
+      </nav>
+      <form id="sform" class="big-search">
+        <input id="q" placeholder="Search…" autocomplete="off" />
+      </form>
+      <div id="out"></div>
+      <button class="btn more" id="more" hidden>Load more</button>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const id = new URLSearchParams(location.search).get("id");
+      const api = (p) => fetch(`/api/archives/${id}${p}`).then((r) => r.json());
+      const media = (f) =>
+        `/archives/${id}/media/${f.split("/").map(encodeURIComponent).join("/")}`;
+      const when = (t) =>
+        new Date(t * 1000).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        });
+      let tab = "tweets",
+        page = 0,
+        me = {};
+
+      // Swap t.co short links for the real addresses, and drop the links X adds for attached media.
+      function tweetText(t) {
+        let s = esc(t.text);
+        for (const u of JSON.parse(t.urls || "[]")) {
+          if (u.url)
+            s = s
+              .split(esc(u.url))
+              .join(
+                `<a href="${esc(u.expanded)}" target="_blank" rel="noreferrer">${esc(u.display || u.expanded)}</a>`,
+              );
+        }
+        for (const m of JSON.parse(t.media || "[]"))
+          if (m.tco) s = s.split(esc(m.tco)).join("");
+        return s.replace(/(^|\s)@(\w+)/g, '$1<span class="mention">@$2</span>');
+      }
+      function tweetMedia(t) {
+        const ms = JSON.parse(t.media || "[]").filter((m) => m.file);
+        if (!ms.length) return "";
+        return (
+          `<div class="tmedia n${Math.min(ms.length, 4)}">` +
+          ms
+            .map((m) =>
+              m.type === "photo"
+                ? `<a href="${media(m.file)}" target="_blank"><img src="${media(m.file)}" loading="lazy" alt=""></a>`
+                : `<video src="${media(m.file)}" controls preload="metadata"${m.type === "animated_gif" ? " loop muted autoplay playsinline" : ""}></video>`,
+            )
+            .join("") +
+          "</div>"
+        );
+      }
+      function tweet(t) {
+        return `<article class="tweet">
+          <div class="meta">${t.reply_to ? `Replying to <span class="mention">@${esc(t.reply_to)}</span> · ` : ""}${when(t.date)}
+            ${me.username ? ` · <a href="https://x.com/${esc(me.username)}/status/${t.id}" target="_blank" rel="noreferrer" class="muted">on X</a>` : ""}</div>
+          <div class="ttext">${tweetText(t)}</div>${tweetMedia(t)}
+          <div class="meta">♥ ${t.likes.toLocaleString()} · ⟲ ${t.retweets.toLocaleString()}</div></article>`;
+      }
+
+      async function load(append) {
+        if (!append) page = 0;
+        const q = encodeURIComponent($("q").value.trim());
+        $("sform").hidden =
+          tab === "dms" && !!$("out").querySelector(".dmthread");
+        let html = "",
+          more = false;
+        if (["tweets", "replies", "media"].includes(tab)) {
+          const show = { tweets: "", replies: "all", media: "media" }[tab];
+          const d = await api(`/tweets?q=${q}&show=${show}&page=${page}`);
+          html = d.tweets.map(tweet).join("");
+          more = d.more;
+        } else if (tab === "likes") {
+          const d = await api(`/likes?q=${q}&page=${page}`);
+          html = d.likes
+            .map(
+              (
+                l,
+              ) => `<article class="tweet"><div class="ttext">${esc(l.text)}</div>
+            <div class="meta"><a href="${esc(l.url)}" target="_blank" rel="noreferrer">Open on X</a></div></article>`,
+            )
+            .join("");
+          more = d.more;
+        } else {
+          const d = await api("/dms");
+          html = d.conversations
+            .map(
+              (c) => `<a href="#" class="tweet conv" data-conv="${esc(c.conv)}">
+            <div class="meta">${when(c.date)} · ${c.n} message${c.n === 1 ? "" : "s"}</div>
+            <div><b>${esc(otherSide(c.conv))}</b></div><div class="muted snip">${esc(c.text.slice(0, 140))}</div></a>`,
+            )
+            .join("");
+        }
+        $("out").innerHTML = append
+          ? $("out").innerHTML + html
+          : html || '<p class="muted">Nothing here</p>';
+        $("more").hidden = !more;
+      }
+
+      // Archives record people by number only, not by name.
+      const otherSide = (conv) =>
+        conv
+          .split("-")
+          .filter((x) => x !== me.accountId)
+          .map((x) => "User " + x)
+          .join(", ") || conv;
+
+      async function openConv(conv) {
+        const d = await api("/dms/" + encodeURIComponent(conv));
+        $("more").hidden = true;
+        $("sform").hidden = true;
+        $("out").innerHTML =
+          `<p><a href="#" data-tab="dms">← All messages</a> · <b>${esc(otherSide(conv))}</b></p><div class="dmthread">` +
+          d.messages
+            .map(
+              (
+                m,
+              ) => `<div class="dm ${m.sender === me.accountId ? "mine" : ""}">
+            <div>${esc(m.text).replace(/https:\/\/t\.co\/\w+$/, "")}</div>
+            ${JSON.parse(m.media || "[]")
+              .map((f) =>
+                /\.mp4$/.test(f)
+                  ? `<video src="${media(f)}" controls></video>`
+                  : `<img src="${media(f)}" alt="">`,
+              )
+              .join("")}
+            <div class="meta">${when(m.date)}</div></div>`,
+            )
+            .join("") +
+          "</div>";
+      }
+
+      document.body.addEventListener("click", (e) => {
+        const t = e.target.closest("[data-tab]");
+        const c = e.target.closest("[data-conv]");
+        if (t) {
+          e.preventDefault();
+          tab = t.dataset.tab;
+          document
+            .querySelectorAll("#tabs a")
+            .forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
+          $("q").placeholder =
+            tab === "dms"
+              ? "Search is not available for messages yet"
+              : "Search…";
+          $("sform").hidden = tab === "dms";
+          load();
+        }
+        if (c) {
+          e.preventDefault();
+          openConv(c.dataset.conv);
+        }
+      });
+      $("more").onclick = () => {
+        page++;
+        load(true);
+      };
+      let timer;
+      $("q").addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => load(), 250);
+      });
+      $("sform").onsubmit = (e) => {
+        e.preventDefault();
+        load();
+      };
+
+      api("/account").then((a) => {
+        me = a || {};
+        if (me.username)
+          $("who").innerHTML =
+            `X archive <span class="muted">@${esc(me.username)}</span>`;
+        load();
+      });
+    </script>
+  </body>
+</html>

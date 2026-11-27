@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Archives · OfflineNalanda</title>
+    <link rel="stylesheet" href="/static/bar.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <!--NAV-->
+    <main class="lib">
+      <h1>Your archives</h1>
+      <p class="muted">
+        Browse and search your own email, files and posts. The files stay where
+        you keep them; OfflineNalanda only builds a search index and never changes
+        them.
+      </p>
+
+      <section class="cards" id="list"></section>
+
+      <h2 class="serif-h">Add an archive</h2>
+      <section class="cards">
+        <article class="card">
+          <h2>Google Takeout</h2>
+          <p class="sub">
+            Gmail and Google Drive. Download them from takeout.google.com, unzip
+            every file, then choose the folder that holds the unzipped
+            <em>Takeout</em> folders.
+          </p>
+          <div class="actions">
+            <button class="btn primary" data-pick="takeout">
+              Choose Takeout folder…
+            </button>
+          </div>
+        </article>
+        <article class="card">
+          <h2>X (Twitter)</h2>
+          <p class="sub">
+            Your tweets, likes and messages. Request it under Settings → Your
+            account → Download an archive, then choose the .zip (or the unzipped
+            folder).
+          </p>
+          <div class="actions">
+            <button class="btn primary" data-pick="x">Choose .zip…</button>
+            <button class="btn" data-pick="xfolder">Choose folder…</button>
+          </div>
+        </article>
+      </section>
+      <details class="paste">
+        <summary class="small muted">Or type a path</summary>
+        <form id="pathform" class="row">
+          <select id="pkind">
+            <option value="takeout">Google Takeout folder</option>
+            <option value="mbox">Gmail .mbox file</option>
+            <option value="drive">Drive folder</option>
+            <option value="x">X archive (.zip or folder)</option>
+          </select>
+          <input
+            id="ppath"
+            placeholder="/Users/you/Downloads/Takeout"
+            spellcheck="false"
+          />
+          <button class="btn">Add</button>
+        </form>
+      </details>
+      <p class="small" id="msg"></p>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const pages = { gmail: "mail", drive: "drive", x: "x" };
+      const nouns = {
+        messages: "emails",
+        files: "files",
+        tweets: "posts",
+        likes: "likes",
+        dms: "messages",
+      };
+
+      async function load() {
+        const { archives } = await (await fetch("/api/archives")).json();
+        $("list").innerHTML = archives.length
+          ? archives
+              .map((a) => {
+                const counts = Object.entries(a.counts || {})
+                  .map(([k, v]) => `${v.toLocaleString()} ${nouns[k] || k}`)
+                  .join(" · ");
+                const p = a.progress;
+                const pct =
+                  p && p.total ? Math.round((100 * p.done) / p.total) : null;
+                const status =
+                  a.status === "indexing"
+                    ? `Building the search index${pct !== null ? ` · ${pct}%` : "…"}`
+                    : a.message;
+                const ready =
+                  a.status !== "indexing" && Object.keys(a.counts || {}).length;
+                return `<article class="card">
+            <h2>${esc(a.kind_name)}</h2>
+            <p class="sub" title="${esc(a.paths.join("\n"))}">${esc(a.paths.map((x) => x.split("/").slice(-2).join("/")).join(", "))}</p>
+            <div class="row"><span class="dot ${a.status === "ready" ? "on" : a.status === "indexing" ? "" : "off"}"></span><span>${esc(status)}</span></div>
+            <p class="small muted">${counts}</p>
+            ${pct !== null ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ""}
+            <div class="actions">
+              ${ready ? `<a class="btn primary" href="/archives/${pages[a.kind]}?id=${a.id}">Open</a>` : ""}
+              <button class="btn" data-reindex="${a.id}">Rebuild index</button>
+              <button class="btn" data-remove="${a.id}">Remove</button>
+            </div>
+          </article>`;
+              })
+              .join("")
+          : '<p class="muted">No archives yet.</p>';
+      }
+
+      async function add(kind, path) {
+        $("msg").textContent = "Adding…";
+        const r = await fetch("/api/archives/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind, path }),
+        });
+        const d = await r.json();
+        $("msg").textContent = r.ok
+          ? `Added ${d.added.map((a) => a.name).join(" and ")}. OfflineNalanda is building the search index now.`
+          : d.error;
+        $("msg").className = "small " + (r.ok ? "muted" : "error");
+        load();
+      }
+
+      document.body.addEventListener("click", async (e) => {
+        const pick = e.target.closest("[data-pick]");
+        const rm = e.target.closest("[data-remove]");
+        const re = e.target.closest("[data-reindex]");
+        if (pick) {
+          $("msg").textContent =
+            "A Finder window is open. It may be behind this one.";
+          const r = await fetch("/api/archives/pick", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind: pick.dataset.pick }),
+          });
+          const d = await r.json();
+          if (d.error) {
+            $("msg").textContent =
+              "The Finder window couldn't open: " +
+              d.error +
+              " Type the path below instead.";
+            return;
+          }
+          if (!d.path) {
+            $("msg").textContent = "";
+            return;
+          }
+          add(
+            pick.dataset.pick === "xfolder" ? "x" : pick.dataset.pick,
+            d.path,
+          );
+        }
+        if (
+          rm &&
+          confirm(
+            "Remove this archive from OfflineNalanda? Only the search index is deleted; your files are untouched.",
+          )
+        ) {
+          await fetch("/api/archives/remove", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: rm.dataset.remove }),
+          });
+          load();
+        }
+        if (re) {
+          await fetch("/api/archives/reindex", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: re.dataset.reindex }),
+          });
+          load();
+        }
+      });
+      $("pathform").onsubmit = (e) => {
+        e.preventDefault();
+        add($("pkind").value, $("ppath").value.trim());
+      };
+
+      load();
+      setInterval(load, 3000);
+    </script>
+  </body>
+</html>

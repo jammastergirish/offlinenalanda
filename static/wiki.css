@@ -1,0 +1,174 @@
+/* OfflineNalanda's look for Wikipedia articles served from Kiwix.
+   Wikipedia's "Vector 2022" skin takes its colours from CSS variables, so most of the work
+   is pointing those variables at OfflineNalanda's palette (from bar.css). */
+
+html,
+html.skin-theme-clientpref-os,
+html.skin-theme-clientpref-night,
+html.skin-theme-clientpref-day {
+  --background-color-base: var(--paper) !important;
+  --background-color-neutral: var(--card) !important;
+  --background-color-neutral-subtle: var(--card) !important;
+  --background-color-interactive-subtle: var(--card) !important;
+  --background-color-progressive-subtle: var(--accent-soft) !important;
+  --color-base: var(--ink) !important;
+  --color-emphasized: var(--ink) !important;
+  --color-subtle: var(--muted) !important;
+  --color-placeholder: var(--muted) !important;
+  --color-progressive: var(--accent) !important;
+  --color-progressive--hover: var(--accent) !important;
+  --color-progressive--active: var(--accent) !important;
+  --color-visited: var(--accent) !important;
+  --color-link: var(--accent) !important;
+  --color-link--visited: var(--accent) !important;
+  --border-color-base: var(--line) !important;
+  --border-color-subtle: var(--line) !important;
+  --border-color-muted: var(--line) !important;
+  --border-color-divider: var(--line) !important;
+}
+
+html,
+body {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+}
+body {
+  font: 16.5px/1.7 var(--sans) !important;
+  margin: 0 !important;
+}
+
+/* Centre the article in a readable column. */
+.mw-page-container,
+.mw-page-container-inner,
+.vector-body,
+#content,
+main.mw-body {
+  background: transparent !important;
+  max-width: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+main#content,
+main.mw-body {
+  max-width: 780px !important;
+  margin: 0 auto !important;
+  padding: 2.25rem 1.5rem 4rem !important;
+}
+
+/* Headings in the serif, like the rest of OfflineNalanda. */
+h1#firstHeading,
+.mw-first-heading {
+  font-family: var(--serif) !important;
+  font-weight: 600 !important;
+  font-size: 2.3rem !important;
+  line-height: 1.2 !important;
+  border: 0 !important;
+  margin: 0 0 1rem !important;
+  color: var(--ink) !important;
+}
+.mw-body h2,
+.mw-body h3,
+.mw-body h4,
+.mw-heading h2,
+.mw-heading h3,
+.section-heading {
+  font-family: var(--serif) !important;
+  font-weight: 600 !important;
+  color: var(--ink) !important;
+}
+.mw-body h2,
+.mw-heading2 {
+  border-bottom: 1px solid var(--line) !important;
+  padding-bottom: 0.25rem !important;
+}
+
+a,
+a:visited,
+.mw-parser-output a,
+.mw-parser-output a:visited {
+  color: var(--accent) !important;
+}
+a.new,
+a.new:visited {
+  color: var(--bad) !important;
+}
+
+/* Infoboxes, sidebars, tables and image boxes become OfflineNalanda cards. */
+.infobox,
+.sidebar,
+.navbox,
+.wikitable,
+.vertical-navbox,
+table.toccolours,
+.quotebox,
+.ambox,
+.tmbox,
+.ombox,
+figure[typeof~="mw:File/Thumb"],
+figure[typeof~="mw:File/Frame"],
+.thumbinner {
+  background: var(--card) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 10px !important;
+}
+.infobox th,
+.infobox td,
+.wikitable th,
+.wikitable td,
+.sidebar th,
+.sidebar td,
+.navbox th,
+.navbox td {
+  background: transparent !important;
+  color: var(--ink) !important;
+  border-color: var(--line) !important;
+}
+.infobox-above,
+.infobox-title,
+.sidebar-title,
+.navbox-title,
+.wikitable th {
+  background: var(--accent-soft) !important;
+}
+figcaption,
+.thumbcaption {
+  color: var(--muted) !important;
+  font-size: 0.88rem !important;
+}
+blockquote {
+  border-left: 3px solid var(--accent-soft) !important;
+  padding-left: 1rem !important;
+  color: var(--muted) !important;
+}
+code,
+pre {
+  font-family: var(--mono) !important;
+  background: var(--card) !important;
+  border-color: var(--line) !important;
+  color: var(--ink) !important;
+}
+.reflist,
+.references {
+  font-size: 0.88rem !important;
+  color: var(--muted) !important;
+}
+details > summary {
+  cursor: pointer;
+}
+
+/* The Kiwix footer is noise inside OfflineNalanda. */
+.zim-footer {
+  color: var(--muted) !important;
+  font-size: 0.8rem !important;
+  opacity: 0.7;
+}
+
+@media (prefers-color-scheme: dark) {
+  /* Maths formulas and many diagrams are black-on-transparent images; flip them so they show. */
+  .mwe-math-fallback-image-inline,
+  .mwe-math-fallback-image-display,
+  img[src$=".svg"]:not(.mw-file-element[src*="Flag_of"]) {
+    filter: invert(0.9) hue-rotate(180deg);
+  }
+}

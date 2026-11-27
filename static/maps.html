@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Maps · OfflineNalanda</title>
+    <link rel="stylesheet" href="/static/bar.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css" />
+    <script src="/vendor/maplibre-gl/maplibre-gl.js"></script>
+    <script src="/vendor/pmtiles/pmtiles.js"></script>
+    <script src="/vendor/basemaps/basemaps.js"></script>
+  </head>
+  <body class="maps-page">
+    <!--NAV-->
+    <div class="map-wrap">
+      <div id="map"></div>
+      <div class="map-wait" id="wait" hidden>
+        <h2>The world map is on its way</h2>
+        <p class="muted" id="waitmsg">
+          OfflineNalanda downloads a small world map (about 45 MB) the first time it's
+          online.
+        </p>
+      </div>
+
+      <div class="map-search">
+        <input id="mq" placeholder="Search places, streets, cafes…" autocomplete="off" spellcheck="false" />
+        <ul id="mresults" hidden></ul>
+      </div>
+
+      <aside class="map-panel card" id="panel">
+        <h2>Offline maps</h2>
+        <p class="small muted" id="mstate">Checking…</p>
+        <div class="bar" id="mbar" hidden><div></div></div>
+
+        <h3>Areas in street-level detail</h3>
+        <ul class="areas" id="areas"></ul>
+        <button class="btn primary" id="add">
+          Download this area in detail
+        </button>
+        <p class="small muted" id="hint">
+          Move and zoom the map to frame the area you want, then press the
+          button.
+        </p>
+
+        <label class="toggle world">
+          <input type="checkbox" id="world" /> Whole world in detail (about 140
+          GB)
+        </label>
+      </aside>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s).replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const size = (b) =>
+        b >= 1e9
+          ? (b / 1e9).toFixed(1) + " GB"
+          : Math.max(1, Math.round(b / 1e6)) + " MB";
+      const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+      const flavor = basemaps.namedFlavor(dark ? "dark" : "light");
+      const protocol = new pmtiles.Protocol();
+      maplibregl.addProtocol("pmtiles", protocol.tile);
+
+      let map = null;
+      let shown = ""; // which map files the current style uses, so we redraw when they change
+      let state = null;
+
+      function style(files) {
+        const o = location.origin;
+        const sources = {
+          overview: {
+            type: "vector",
+            url: `pmtiles://${o}/maps/files/overview.pmtiles?v=${files.overview.build}`,
+            attribution:
+              '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a> · Protomaps',
+          },
+        };
+        let layers = basemaps.layers("overview", flavor, { lang: "en" });
+        if (files.detail) {
+          sources.detail = {
+            type: "vector",
+            url: `pmtiles://${o}/maps/files/detail.pmtiles?v=${files.detail.build}`,
+          };
+          // The overview's few labels would repeat the detailed ones, so hide them when zoomed in.
+          layers = layers.map((l) =>
+            l.type === "symbol" ? { ...l, maxzoom: 8 } : l,
+          );
+          layers = layers.concat(
+            basemaps
+              .layers("detail", flavor, { lang: "en" })
+              .filter((l) => l.type !== "background")
+              .map((l) => ({ ...l, id: "d-" + l.id })),
+          );
+        }
+        sources.areas = { type: "geojson", data: areaShapes() };
+        layers.push({
+          id: "area-outlines",
+          type: "line",
+          source: "areas",
+          paint: {
+            "line-color": dark ? "#e0874a" : "#b5521b",
+            "line-width": 1.5,
+            "line-dasharray": [3, 2],
+            "line-opacity": 0.8,
+          },
+        });
+        return {
+          version: 8,
+          glyphs: `${o}/vendor/basemaps-assets/fonts/{fontstack}/{range}.pbf`,
+          sprite: `${o}/vendor/basemaps-assets/sprites/v4/${dark ? "dark" : "light"}`,
+          sources,
+          layers,
+        };
+      }
+
+      function areaShapes() {
+        const areas = state?.world_detail ? [] : state?.areas || [];
+        return {
+          type: "FeatureCollection",
+          features: areas.map((a) => {
+            const [w, s, e, n] = a.bbox;
+            return {
+              type: "Feature",
+              properties: { name: a.name },
+              geometry: {
+                type: "Polygon",
+                coordinates: [
+                  [
+                    [w, s],
+                    [e, s],
+                    [e, n],
+                    [w, n],
+                    [w, s],
+                  ],
+                ],
+              },
+            };
+          }),
+        };
+      }
+
+      function startMap() {
+        const saved = JSON.parse(
+          localStorage.getItem("nalanda.mapview") || "null",
+        );
+        map = new maplibregl.Map({
+          container: "map",
+          style: style(state.files),
+          center: saved?.center || [20, 25],
+          zoom: saved?.zoom ?? 1.6,
+          hash: false,
+        });
+        map.addControl(new maplibregl.NavigationControl(), "bottom-right");
+        map.addControl(new maplibregl.ScaleControl(), "bottom-left");
+        map.on("moveend", () => {
+          localStorage.setItem(
+            "nalanda.mapview",
+            JSON.stringify({
+              center: map.getCenter().toArray(),
+              zoom: map.getZoom(),
+            }),
+          );
+        });
+      }
+
+      async function refresh() {
+        state = await (await fetch("/api/maps")).json();
+        const files = state.files || {};
+        const key = JSON.stringify([
+          files.overview?.build,
+          files.detail?.build,
+          files.detail?.size,
+        ]);
+
+        // Map: wait for the overview, then draw; redraw when a map file changes.
+        $("wait").hidden = !!files.overview;
+        if (files.overview && !map) {
+          startMap();
+          shown = key;
+        } else if (map && key !== shown) {
+          map.setStyle(style(files));
+          shown = key;
+        } else if (map?.getSource("areas"))
+          map.getSource("areas").setData(areaShapes());
+
+        // Status line and progress.
+        let msg = state.message;
+        const p = state.progress;
+        $("mbar").hidden = !(p && p.total);
+        if (p && p.total) {
+          msg += ` · ${size(p.done)} of ${size(p.total)}`;
+          $("mbar").firstElementChild.style.width =
+            (100 * p.done) / p.total + "%";
+        } else if (p && p.done) msg += ` · ${size(p.done)} so far`;
+        const stored = Object.values(files).reduce((t, f) => t + f.size, 0);
+        if (stored && state.status === "idle")
+          msg += ` · ${size(stored)} stored`;
+        $("mstate").textContent = msg;
+        if (!files.overview) $("waitmsg").textContent = state.message;
+
+        // Areas list.
+        $("world").checked = state.world_detail;
+        $("areas").innerHTML = state.world_detail
+          ? '<li class="muted">The whole world is in detail.</li>'
+          : state.areas.length
+            ? state.areas
+                .map(
+                  (a, i) =>
+                    `<li><a href="#" data-fly="${i}">${esc(a.name)}</a><button class="del" data-del="${i}" title="Remove this area">×</button></li>`,
+                )
+                .join("")
+            : '<li class="muted">None yet</li>';
+        $("add").disabled = state.world_detail;
+      }
+
+      $("areas").onclick = async (e) => {
+        const fly = e.target.closest("[data-fly]");
+        const del = e.target.closest("[data-del]");
+        e.preventDefault();
+        if (fly && map) {
+          const [w, s, ea, n] = state.areas[fly.dataset.fly].bbox;
+          map.fitBounds(
+            [
+              [w, s],
+              [ea, n],
+            ],
+            { padding: 30 },
+          );
+        }
+        if (del) {
+          const a = state.areas[del.dataset.del];
+          if (
+            !confirm(
+              `Remove “${a.name}”? Its street-level detail will be deleted to free space.`,
+            )
+          )
+            return;
+          await fetch(`/api/maps/areas/${del.dataset.del}`, {
+            method: "DELETE",
+          });
+          refresh();
+        }
+      };
+
+      $("add").onclick = async () => {
+        if (!map) return;
+        const b = map.getBounds();
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        const bbox = [
+          clamp(b.getWest(), -180, 180),
+          clamp(b.getSouth(), -85, 85),
+          clamp(b.getEast(), -180, 180),
+          clamp(b.getNorth(), -85, 85),
+        ];
+        $("add").disabled = true;
+        $("hint").textContent = "Working out how big this area is…";
+        try {
+          const r = await fetch("/api/maps/estimate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ bbox }),
+          });
+          const est = await r.json();
+          if (!r.ok) throw new Error(est.error);
+          const name = prompt(
+            `This area needs about ${size(est.bytes)}. What should it be called?`,
+            `Area ${state.areas.length + 1}`,
+          );
+          if (name === null) return;
+          await fetch("/api/maps/areas", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, bbox }),
+          });
+          $("hint").textContent =
+            "Added. The download starts in a moment; you can keep using the map.";
+          refresh();
+        } catch (err) {
+          $("hint").textContent =
+            "Couldn't check the size (are you online?): " + err.message;
+        } finally {
+          $("add").disabled = false;
+        }
+      };
+
+      $("world").onchange = async () => {
+        const on = $("world").checked;
+        if (
+          on &&
+          !confirm(
+            "Download the whole world in street-level detail? It needs about 140 GB and replaces your separate areas while it's on.",
+          )
+        ) {
+          $("world").checked = false;
+          return;
+        }
+        await fetch("/api/maps/world", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ on }),
+        });
+        refresh();
+      };
+
+      // ---------- place search ----------
+      let marker = null, results = [], timer;
+      async function findPlaces() {
+        const q = $("mq").value.trim();
+        if (!q || !map) { $("mresults").hidden = true; return; }
+        // Typed coordinates, like "37.77, -122.42", go straight there.
+        const ll = q.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+        if (ll) {
+          results = [{ name: q, type: "Coordinates", lat: +ll[1], lon: +ll[2], zoom: 15 }];
+        } else {
+          const c = map.getCenter();
+          const d = await (await fetch(`/api/maps/search?q=${encodeURIComponent(q)}&lon=${c.lng}&lat=${c.lat}`)).json();
+          results = d.results;
+          if (!d.indexed) results = [{ name: "Search isn't ready yet", type: "OfflineNalanda is still building the place index", none: true }];
+        }
+        $("mresults").hidden = false;
+        $("mresults").innerHTML = results.length
+          ? results.map((r, i) => `<li data-i="${i}"><b>${esc(r.name)}</b><span class="muted small">${esc(r.type)}${r.near ? " · near " + esc(r.near) : ""}</span></li>`).join("")
+          : '<li class="muted">No places found. Search covers towns everywhere, and shops, parks and streets in your detailed areas.</li>';
+      }
+      function go(r) {
+        if (!r || r.none) return;
+        $("mresults").hidden = true;
+        $("mq").value = r.name;
+        map.flyTo({ center: [r.lon, r.lat], zoom: r.zoom || 15 });
+        marker?.remove();
+        marker = new maplibregl.Marker({ color: dark ? "#e0874a" : "#b5521b" })
+          .setLngLat([r.lon, r.lat])
+          .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<b>${esc(r.name)}</b><br><span style="color:#666">${esc(r.type)}${r.near ? " · near " + esc(r.near) : ""}</span>`))
+          .addTo(map);
+        marker.togglePopup();
+      }
+      $("mq").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(findPlaces, 180); });
+      $("mq").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); clearTimeout(timer); findPlaces().then(() => go(results[0])); }
+        if (e.key === "Escape") $("mresults").hidden = true;
+      });
+      $("mresults").addEventListener("click", (e) => { const li = e.target.closest("[data-i]"); if (li) go(results[+li.dataset.i]); });
+
+      refresh();
+      setInterval(refresh, 3000);
+    </script>
+  </body>
+</html>

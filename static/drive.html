@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Drive · OfflineNalanda</title>
+    <link rel="stylesheet" href="/static/bar.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body class="app-page">
+    <!--NAV-->
+    <div class="drive">
+      <section class="drive-list">
+        <div class="drive-head">
+          <nav class="crumbs" id="crumbs"></nav>
+          <form id="sform">
+            <input
+              id="q"
+              placeholder="Search names and the text inside documents…"
+              autocomplete="off"
+            />
+          </form>
+        </div>
+        <table class="files">
+          <tbody id="rows"></tbody>
+        </table>
+      </section>
+      <aside class="drive-view" id="view" hidden></aside>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const id = new URLSearchParams(location.search).get("id");
+      const api = (p) => fetch(`/api/archives/${id}${p}`).then((r) => r.json());
+      const size = (b) =>
+        b >= 1e9
+          ? (b / 1e9).toFixed(1) + " GB"
+          : b >= 1e6
+            ? (b / 1e6).toFixed(1) + " MB"
+            : Math.max(1, Math.round(b / 1e3)) + " KB";
+      const when = (t) =>
+        new Date(t * 1000).toLocaleDateString(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        });
+      const ext = (n) => (n.match(/\.([^.]+)$/)?.[1] || "").toLowerCase();
+      const ICON = {
+        pdf: "📕",
+        doc: "📄",
+        docx: "📄",
+        odt: "📄",
+        txt: "📄",
+        md: "📄",
+        rtf: "📄",
+        xls: "📊",
+        xlsx: "📊",
+        csv: "📊",
+        ods: "📊",
+        ppt: "📽️",
+        pptx: "📽️",
+        odp: "📽️",
+        jpg: "🖼️",
+        jpeg: "🖼️",
+        png: "🖼️",
+        gif: "🖼️",
+        heic: "🖼️",
+        webp: "🖼️",
+        mp4: "🎞️",
+        mov: "🎞️",
+        mp3: "🎵",
+        m4a: "🎵",
+        wav: "🎵",
+        zip: "🗜️",
+      };
+      const IMG = ["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp"],
+        VID = ["mp4", "mov", "webm", "m4v"],
+        AUD = ["mp3", "m4a", "wav", "aac", "ogg"];
+      const TEXTISH = [
+        "txt",
+        "md",
+        "csv",
+        "tsv",
+        "json",
+        "log",
+        "docx",
+        "xlsx",
+        "pptx",
+        "odt",
+        "ods",
+        "odp",
+        "html",
+        "htm",
+        "rtf",
+        "py",
+        "js",
+      ];
+      let dir = new URLSearchParams(location.search).get("dir") || "";
+
+      function fileRow(f, showPath) {
+        return `<tr data-file='${esc(JSON.stringify({ root: f.root, path: f.path, name: f.name }))}'>
+          <td>${ICON[ext(f.name)] || "📄"}</td>
+          <td><div>${esc(f.name)}</div>${showPath ? `<div class="small muted">${esc(f.path.split("/").slice(0, -1).join(" / ") || "Top")}</div>` : ""}
+            ${f.excerpt ? `<div class="small muted snip">${esc(f.excerpt.slice(0, 160))}</div>` : ""}</td>
+          <td class="muted">${when(f.mtime)}</td><td class="muted num">${size(f.size)}</td></tr>`;
+      }
+
+      async function list() {
+        const d = await api("/list?dir=" + encodeURIComponent(dir));
+        const parts = dir ? dir.split("/") : [];
+        $("crumbs").innerHTML =
+          `<a href="#" data-dir="">Drive</a>` +
+          parts
+            .map(
+              (p, i) =>
+                ` / <a href="#" data-dir="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`,
+            )
+            .join("");
+        $("rows").innerHTML =
+          d.folders
+            .map(
+              (f) =>
+                `<tr data-dir="${esc(f.path)}"><td>📁</td><td>${esc(f.name)}</td><td></td><td></td></tr>`,
+            )
+            .join("") + d.files.map((f) => fileRow(f, false)).join("") ||
+          '<tr><td></td><td class="muted">This folder is empty</td></tr>';
+        history.replaceState(
+          null,
+          "",
+          `?id=${id}${dir ? "&dir=" + encodeURIComponent(dir) : ""}`,
+        );
+      }
+
+      async function search() {
+        const q = $("q").value.trim();
+        if (!q) return list();
+        const d = await api("/search?q=" + encodeURIComponent(q));
+        $("crumbs").innerHTML =
+          `<a href="#" data-dir="${esc(dir)}">← Back to folder</a> · ${d.files.length} result${d.files.length === 1 ? "" : "s"}`;
+        $("rows").innerHTML =
+          d.files.map((f) => fileRow(f, true)).join("") ||
+          '<tr><td></td><td class="muted">Nothing matches</td></tr>';
+      }
+
+      async function view(f) {
+        const url = `/archives/${id}/file?root=${f.root}&path=${encodeURIComponent(f.path)}`;
+        const e = ext(f.name);
+        let body;
+        if (IMG.includes(e)) body = `<img src="${url}" alt="">`;
+        else if (VID.includes(e))
+          body = `<video src="${url}" controls></video>`;
+        else if (AUD.includes(e))
+          body = `<audio src="${url}" controls></audio>`;
+        else if (e === "pdf")
+          body = `<iframe src="${url}" class="pdf"></iframe>`;
+        else if (TEXTISH.includes(e)) {
+          const { text } = await api(
+            `/text?root=${f.root}&path=${encodeURIComponent(f.path)}`,
+          );
+          body = `<pre class="doctext">${esc(text) || '<span class="muted">No text found in this file.</span>'}</pre>`;
+        } else
+          body =
+            '<p class="muted">OfflineNalanda can\'t show this kind of file. Open it on your Mac instead.</p>';
+        $("view").hidden = false;
+        $("view").innerHTML =
+          `<div class="view-head"><b>${esc(f.name)}</b><button class="btn icon" id="close">×</button></div>
+          <div class="actions">
+            <button class="btn" data-open="0">Open on Mac</button>
+            <button class="btn" data-open="1">Show in Finder</button>
+            <a class="btn" href="${url}" download>Download copy</a>
+          </div>
+          <div class="view-body">${body}</div>`;
+        $("view").dataset.file = JSON.stringify(f);
+        $("close").onclick = () => ($("view").hidden = true);
+      }
+
+      document.body.addEventListener("click", async (e) => {
+        const d = e.target.closest("[data-dir]");
+        const f = e.target.closest("[data-file]");
+        const o = e.target.closest("[data-open]");
+        if (d) {
+          e.preventDefault();
+          dir = d.dataset.dir;
+          $("q").value = "";
+          list();
+        } else if (f) view(JSON.parse(f.dataset.file));
+        if (o) {
+          const file = JSON.parse($("view").dataset.file);
+          await fetch(`/api/archives/${id}/open`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              root: file.root,
+              path: file.path,
+              reveal: o.dataset.open === "1",
+            }),
+          });
+        }
+      });
+      let timer;
+      $("q").addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(search, 250);
+      });
+      $("sform").onsubmit = (e) => {
+        e.preventDefault();
+        search();
+      };
+      list();
+    </script>
+  </body>
+</html>

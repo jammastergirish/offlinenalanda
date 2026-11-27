@@ -1,0 +1,53 @@
+/* Shared by every OfflineNalanda page, including the Wikipedia articles: colours, fonts and the top bar. */
+:root {
+  --paper: #f6f0e4;
+  --card: #fffaf1;
+  --ink: #2a2017;
+  --muted: #7a6a58;
+  --line: #e4d8c3;
+  --accent: #b5521b; /* saffron, toned down */
+  --accent-soft: #f3dfcc;
+  --good: #3d7a4a;
+  --bad: #a8382a;
+  --serif: "Iowan Old Style", "Palatino", Georgia, serif;
+  --sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1b1712;
+    --card: #241f19;
+    --ink: #efe6d8;
+    --muted: #a8998a;
+    --line: #3a3229;
+    --accent: #e0874a;
+    --accent-soft: #3a2a1d;
+    --good: #7cbf8a;
+    --bad: #e07a6a;
+  }
+}
+
+.nl-bar {
+  position: sticky; top: 0; z-index: 1000;
+  display: flex; align-items: center; gap: 1.25rem;
+  padding: .6rem 1.25rem;
+  background: var(--card); border-bottom: 1px solid var(--line);
+  font: 15px/1.4 var(--sans); color: var(--ink);
+}
+.nl-bar .nl-brand { display: flex; align-items: baseline; gap: .5rem; text-decoration: none; color: var(--ink); white-space: nowrap; }
+.nl-bar .nl-brand .dev { font-family: var(--serif); font-size: 1.35rem; color: var(--accent); }
+.nl-bar .nl-brand .lat { font-family: var(--serif); font-size: 1rem; }
+.nl-bar .nl-search { flex: 1; max-width: 520px; margin: 0; }
+.nl-bar .nl-search input {
+  width: 100%; padding: .45rem .8rem; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--paper); color: var(--ink);
+  font: 14px var(--sans); outline: none;
+}
+.nl-bar .nl-search input:focus { border-color: var(--accent); }
+.nl-bar nav { display: flex; gap: 1rem; margin-left: auto; }
+.nl-bar nav a { color: var(--muted); text-decoration: none; font-size: .95rem; }
+.nl-bar nav a:hover, .nl-bar nav a.on { color: var(--accent); }
+
+/* The hidden attribute must always win over display rules. */
+[hidden] { display: none !important; }

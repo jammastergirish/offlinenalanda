@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OfflineNalanda</title>
+    <link rel="stylesheet" href="/static/bar.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <main class="home">
+      <header>
+        <a class="brand" href="/"
+          ><span class="dev">नालन्दा</span><span class="lat">OfflineNalanda</span></a
+        >
+        <p>Your library, on this Mac, with or without the internet.</p>
+      </header>
+
+      <section class="cards">
+        <article class="card">
+          <h2>Library</h2>
+          <p class="sub">Offline Wikipedia and other books, served by Kiwix</p>
+          <div class="row">
+            <span id="kdot" class="dot"></span
+            ><span id="kstate">Checking…</span>
+          </div>
+          <ul class="books" id="books"></ul>
+          <div class="row small muted" style="margin-top: 1rem">
+            <span id="ustate">Updates: checking…</span>
+          </div>
+          <div class="bar" id="ubar" hidden><div></div></div>
+          <div class="actions">
+            <a class="btn primary" id="open-lib" href="#"
+              >Open Library</a
+            >
+            <button class="btn" id="check">Check for updates</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Chat</h2>
+          <p class="sub">
+            Talk to your Ollama models, with answers drawn from offline
+            Wikipedia
+          </p>
+          <div class="row">
+            <span id="odot" class="dot"></span
+            ><span id="ostate">Checking…</span>
+          </div>
+          <div class="actions">
+            <a class="btn primary" href="/chat">Open Chat</a>
+          </div>
+        </article>
+        <article class="card" id="lessons-card" hidden>
+        <h2>Lessons</h2>
+        <p class="sub">Khan Academy videos and exercises, served by Kolibri</p>
+        <div class="row"><span id="ldot" class="dot"></span><span id="lstate">Checking…</span></div>
+        <div class="actions"><a class="btn primary" id="open-lessons" href="#" target="_blank">Open Lessons</a></div>
+      </article>
+  <article class="card">
+        <h2>Maps</h2>
+        <p class="sub">OpenStreetMap for the whole world, with street-level detail where you choose</p>
+        <div class="row"><span id="mdot" class="dot"></span><span id="mapstate">Checking…</span></div>
+        <div class="actions"><a class="btn primary" href="/maps">Open Maps</a></div>
+      </article>
+    </section>
+
+      <footer class="home-foot"><span id="foot"></span> · <a href="/settings">Settings</a></footer>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const gb = (b) => (b / 1e9).toFixed(b < 1e10 ? 2 : 1) + " GB";
+      const ago = (t) => {
+        if (!t) return "never";
+        const m = Math.round((Date.now() / 1000 - t) / 60);
+        return m < 1
+          ? "just now"
+          : m < 60
+            ? `${m} min ago`
+            : m < 1440
+              ? `${Math.round(m / 60)} h ago`
+              : `${Math.round(m / 1440)} d ago`;
+      };
+
+      async function refresh() {
+        let s;
+        try {
+          s = await (await fetch("/api/status")).json();
+        } catch {
+          $("kstate").textContent = "OfflineNalanda is not responding";
+          return;
+        }
+
+        const k = s.kiwix;
+        $("kdot").className = "dot " + (k.running ? "on" : "off");
+        $("kstate").textContent = k.running
+          ? `Running · ${k.books.length} book${k.books.length === 1 ? "" : "s"}`
+          : k.books.length
+            ? "Stopped"
+            : "No books downloaded yet";
+        $("open-lib").href = k.url;
+        $("open-lib").toggleAttribute("hidden", !k.running);
+        $("books").innerHTML = k.books
+          .map(
+            (b) =>
+              `<li><a href="${b.url}">${b.file.replace(/\.zim$/, "")}</a><span class="muted">${gb(b.size)}</span></li>`,
+          )
+          .join("");
+
+        const u = s.update;
+        let line = u.message;
+        if (u.progress && u.progress.total) {
+          const pct = (100 * u.progress.done) / u.progress.total;
+          line += ` · ${gb(u.progress.done)} of ${gb(u.progress.total)} (${pct.toFixed(1)}%)`;
+          $("ubar").hidden = false;
+          $("ubar").firstElementChild.style.width = pct + "%";
+        } else {
+          $("ubar").hidden = true;
+        }
+        if (!u.progress) line += ` · last checked ${ago(u.last_check)}`;
+        $("ustate").textContent = line;
+        $("check").disabled = ["checking", "downloading", "verifying"].includes(
+          u.status,
+        );
+
+        const o = s.ollama;
+        $("odot").className = "dot " + (o.running ? "on" : "off");
+        $("ostate").textContent = o.running
+          ? `Ollama running · ${o.models} model${o.models === 1 ? "" : "s"}`
+          : "Ollama is not running. Open the Ollama app.";
+
+        const m = s.maps;
+        const mf = m.files || {};
+        $("mdot").className = "dot " + (mf.overview ? "on" : "off");
+        $("mapstate").textContent = m.status === "downloading" ? m.message
+          : mf.overview ? `World map ready · ${m.world_detail ? "whole world in detail" : m.areas.length + " detailed area" + (m.areas.length === 1 ? "" : "s")}`
+          : m.message;
+        const l = s.lessons;
+        $("lessons-card").hidden = l.status === "off";
+        $("ldot").className = "dot " + (l.status === "on" ? "on" : "off");
+        $("lstate").textContent = l.message;
+        $("open-lessons").href = l.url;
+        $("open-lessons").hidden = l.status !== "on";
+        $("foot").textContent = `${gb(s.free_bytes)} free on this disk`;
+      }
+
+      $("check").onclick = async () => {
+        $("check").disabled = true;
+        await fetch("/api/update-now", { method: "POST", body: "{}" });
+        setTimeout(refresh, 500);
+      };
+
+      refresh();
+      setInterval(refresh, 3000);
+    </script>
+  </body>
+</html>

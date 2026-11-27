@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Add books · OfflineNalanda</title>
+    <link rel="stylesheet" href="/static/bar.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <!--NAV-->
+    <main class="lib">
+      <div class="lib-head">
+        <h1>Add books</h1>
+        <a class="btn" href="/library">← Library</a>
+      </div>
+      <p class="muted">
+        Books come from Kiwix's catalog. Pick one and OfflineNalanda downloads it in
+        the background, smallest first, then keeps it up to date like Wikipedia.
+      </p>
+      <form class="big-search" id="sform">
+        <input
+          id="q"
+          placeholder="Search all of Kiwix's books, for example “chemistry” or “stack exchange”…"
+          autocomplete="off"
+        />
+      </form>
+      <section class="shelf" id="results" hidden></section>
+      <section class="shelf" id="mine"></section>
+      <section id="featured"></section>
+      <p class="small muted" id="catinfo"></p>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const size = (b) =>
+        !b
+          ? ""
+          : b >= 1e9
+            ? (b / 1e9).toFixed(1) + " GB"
+            : Math.max(1, Math.round(b / 1e6)) + " MB";
+      let flavours = {};
+
+      function card(b) {
+        const tag = flavours[b.flavour]
+          ? `<span class="tag">${esc(flavours[b.flavour])}</span>`
+          : "";
+        const lang =
+          b.language === "hin" ? '<span class="tag">हिन्दी</span>' : "";
+        const state = b.installed
+          ? "In your library"
+          : b.wanted
+            ? "Queued for download"
+            : "";
+        const btn = b.wanted
+          ? `<button class="btn" data-remove="${esc(b.name)}" data-title="${esc(b.title)}" data-installed="${b.installed ? 1 : ""}">Remove</button>`
+          : `<button class="btn primary" data-add="${esc(b.name)}" data-dir="${esc(b.dir)}">Add · ${size(b.size)}</button>`;
+        return `<div class="bk${b.wanted ? " on" : ""}">
+          <h3>${esc(b.title)}${tag}${lang}</h3>
+          <p>${esc(b.summary)}</p>
+          <span class="meta">${[size(b.size), b.articles ? b.articles.toLocaleString() + " articles" : "", state].filter(Boolean).join(" · ")}</span>
+          ${btn}
+        </div>`;
+      }
+
+      function shelf(title, books) {
+        return `<h2>${esc(title)}</h2><div class="booklist">${books.map(card).join("")}</div>`;
+      }
+
+      async function load() {
+        const d = await (await fetch("/api/books")).json();
+        flavours = d.flavours;
+        $("mine").innerHTML = d.mine.length ? shelf("Your books", d.mine) : "";
+        $("featured").innerHTML = d.featured
+          .map((g) => `<div class="shelf">${shelf(g.group, g.books)}</div>`)
+          .join("");
+        $("catinfo").textContent = d.catalog_at
+          ? `Catalog checked ${new Date(d.catalog_at * 1000).toLocaleString()}.`
+          : "OfflineNalanda needs to be online once to fetch Kiwix's catalog.";
+        if ($("q").value.trim()) search();
+      }
+
+      async function search() {
+        const q = $("q").value.trim();
+        if (!q) {
+          $("results").hidden = true;
+          return;
+        }
+        const d = await (
+          await fetch("/api/books/search?q=" + encodeURIComponent(q))
+        ).json();
+        $("results").hidden = false;
+        $("results").innerHTML = d.books.length
+          ? shelf(`Results for “${q}”`, d.books)
+          : `<h2>No books match “${esc(q)}”</h2>`;
+      }
+
+      let timer;
+      $("q").addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(search, 250);
+      });
+      $("sform").onsubmit = (e) => {
+        e.preventDefault();
+        search();
+      };
+
+      document.body.addEventListener("click", async (e) => {
+        const add = e.target.closest("[data-add]");
+        const rm = e.target.closest("[data-remove]");
+        if (add) {
+          add.disabled = true;
+          await fetch("/api/books/add", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              dir: add.dataset.dir,
+              name: add.dataset.add,
+            }),
+          });
+          load();
+        }
+        if (rm) {
+          const msg = rm.dataset.installed
+            ? `Remove “${rm.dataset.title}” and delete its file to free the space?`
+            : `Stop downloading “${rm.dataset.title}”?`;
+          if (!confirm(msg)) return;
+          await fetch("/api/books/remove", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: rm.dataset.remove }),
+          });
+          load();
+        }
+      });
+
+      load();
+    </script>
+  </body>
+</html>
