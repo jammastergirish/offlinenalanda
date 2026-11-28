@@ -24,8 +24,13 @@ updates itself when a newer version comes out.
 ### Maps
 
 OpenStreetMap for the whole world, with street-level detail for the areas you choose. Search for
-towns, streets, shops, parks and kinds of places ("cafe", "hospital"), like a map app. It can't
-find house-number addresses or give directions.
+towns, streets, shops, parks, kinds of places ("cafe", "hospital") and street addresses
+("1530 Gough St"), like a map app. It doesn't give directions.
+
+Addresses come from [Overture Maps](https://overturemaps.org), which gathers official open address
+data such as [OpenAddresses](https://openaddresses.io). They're downloaded for each area you choose
+in detail. Coverage depends on the country: it's good where governments publish their addresses
+(the US, for example) and thin or missing in many other places.
 
 ![The offline map of San Francisco, with search results for cafes](docs/screenshots/maps.jpg)
 
@@ -145,7 +150,7 @@ create a GitHub release tagged `vX.Y.Z`. Installed copies find it within a day.
 
 [Kiwix](https://kiwix.org) and its `kiwix-serve` · [OpenStreetMap](https://www.openstreetmap.org/copyright)
 data (© OpenStreetMap contributors, ODbL) · [Protomaps](https://protomaps.com) map builds, style and
-`pmtiles` · [MapLibre GL JS](https://maplibre.org) · [Kolibri](https://learningequality.org/kolibri/) ·
+`pmtiles` · [Overture Maps](https://overturemaps.org) addresses · [MapLibre GL JS](https://maplibre.org) · [Kolibri](https://learningequality.org/kolibri/) ·
 [Ollama](https://ollama.com) · [pypdf](https://pypdf.readthedocs.io) · [uv](https://docs.astral.sh/uv/).
 OfflineNalanda downloads these tools from their official sources and checks each download against
 its published checksum.

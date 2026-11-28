@@ -1,6 +1,6 @@
 [project]
 name = "offlinenalanda"
-version = "0.2.0"
+version = "0.3.0"
 description = "An offline library for your Mac."
 requires-python = ">=3.12"
 # Keep in step with the `# /// script` block at the top of offlinenalanda.py.

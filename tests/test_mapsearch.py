@@ -131,3 +131,38 @@ def test_search_ignores_punctuation_and_missing_index(tmp_path):
     assert m.search(db, '"odd', 0, 0)  # a stray quote still finds it
     assert m.search(db, 'odd" OR name', 0, 0) == []  # every word must match; OR is just a word, not an error
     assert m.search(tmp_path / "nope.db", "anything") == []
+
+
+def test_street_names_are_spelled_out_carefully():
+    assert m.pretty_street("GOUGH ST") == "Gough Street"
+    assert m.pretty_street("ST JAMES ST") == "St James Street"  # only the last word is a street type
+    assert m.pretty_street("W 4TH ST") == "West 4th Street"
+    assert m.pretty_street("N ST") == "N Street"  # a street called N, not "North"
+    assert m.pretty_street("Rue de Rivoli") == "Rue de Rivoli"  # already nicely written: left alone
+
+
+def test_addresses_are_compacted_indexed_and_found(tmp_path):
+    import json
+
+    def rec(number, street, unit, lon, lat):
+        return json.dumps({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]},
+                           "properties": {"number": number, "street": street, "unit": unit, "postcode": "94109",
+                                          "address_levels": [{"value": "CA"}, {"value": "San Francisco"}],
+                                          "sources": [{"dataset": "x" * 300}]}})
+
+    raw = tmp_path / "raw.jsonl"
+    raw.write_text("\n".join([rec("1530", "GOUGH ST", "101", -122.425, 37.7879),
+                              rec("1530", "GOUGH ST", "305", -122.425, 37.7879),  # same building, another flat
+                              rec("12", "ST JAMES ST", None, -122.41, 37.78),
+                              json.dumps({"properties": {"street": "NO NUMBER ST"}, "geometry": {"coordinates": [0, 0]}})]))
+    small = tmp_path / "area.jsonl"
+    assert m.compact_addresses(raw, small) == 3
+    assert small.stat().st_size < raw.stat().st_size / 3
+
+    db = tmp_path / "places.db"
+    m.build_index([], db, addresses=[small])
+    for query in ("1530 gough", "1530 gough st", "1530 Gough Street"):
+        results = m.search(db, query, -122.42, 37.78)
+        assert [(r["name"], r["type"], r["near"]) for r in results] == [
+            ("1530 Gough Street", "Address", "San Francisco 94109")]
+    assert m.search(db, "12 st james", -122.42, 37.78)[0]["name"] == "12 St James Street"

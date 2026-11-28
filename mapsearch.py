@@ -136,7 +136,7 @@ def to_lonlat(z: int, x: int, y: int, u: float, v: float) -> tuple[float, float]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS places (id INTEGER PRIMARY KEY, name TEXT, kind TEXT, layer TEXT,
-  lon REAL, lat REAL, rank INTEGER, cell TEXT, UNIQUE(name, kind, cell));
+  lon REAL, lat REAL, rank INTEGER, cell TEXT, extra TEXT, UNIQUE(name, kind, cell));
 CREATE VIRTUAL TABLE IF NOT EXISTS places_fts USING fts5(name, content='', contentless_delete=1,
   tokenize='unicode61 remove_diacritics 2');
 CREATE INDEX IF NOT EXISTS places_geo ON places(lat, lon);
@@ -186,8 +186,88 @@ def _rank(layer: str, props: dict) -> int:
     return 90  # transit stops come after the streets they're named after
 
 
+# Abbreviations in address data, spelled out so "Street" and "St" both find them. Street types are
+# only expanded at the end ("ST JAMES ST" is St James Street) and directions only at the start.
+STREET_TYPES = {
+    "st": "Street", "ave": "Avenue", "av": "Avenue", "blvd": "Boulevard", "dr": "Drive", "rd": "Road",
+    "ln": "Lane", "ct": "Court", "pl": "Place", "ter": "Terrace", "hwy": "Highway", "pkwy": "Parkway",
+    "cir": "Circle", "sq": "Square", "aly": "Alley", "trl": "Trail", "plz": "Plaza",
+}
+DIRECTIONS = {"n": "North", "s": "South", "e": "East", "w": "West"}
+
+
+def pretty_street(street: str) -> str:
+    """'GOUGH ST' -> 'Gough Street', 'W 4TH ST' -> 'West 4th Street'. Leaves mixed-case names alone."""
+    if street != street.upper():
+        return street
+    words = [w.lower() if w[:1].isdigit() else w.capitalize() for w in street.split()]
+    if len(words) > 1 and words[-1].lower() in STREET_TYPES:
+        words[-1] = STREET_TYPES[words[-1].lower()]
+    if len(words) > 2 and words[0].lower() in DIRECTIONS:
+        words[0] = DIRECTIONS[words[0].lower()]
+    return " ".join(words)
+
+
+def compact_addresses(src: Path, dest: Path) -> int:
+    """Rewrite Overture's address download (about 550 bytes a record) keeping only number, street,
+    postcode, city and position (about 90 bytes). Returns how many records were kept."""
+    import json
+
+    kept = 0
+    tmp = dest.with_suffix(".tmp")
+    with open(src, encoding="utf-8") as fin, open(tmp, "w", encoding="utf-8") as fout:
+        for line in fin:
+            line = line.strip().lstrip("\x1e")
+            if not line:
+                continue
+            try:
+                f = json.loads(line)
+                p = f["properties"]
+                lon, lat = f["geometry"]["coordinates"][:2]
+            except Exception:
+                continue
+            if not p.get("number") or not p.get("street"):
+                continue
+            levels = [lvl.get("value") for lvl in (p.get("address_levels") or []) if lvl.get("value")]
+            fout.write(json.dumps({"n": p["number"], "s": p["street"], "p": p.get("postcode") or "",
+                                   "c": p.get("postal_city") or (levels[-1] if levels else ""),
+                                   "x": round(lon, 6), "y": round(lat, 6)}, ensure_ascii=False) + "\n")
+            kept += 1
+    tmp.replace(dest)
+    return kept
+
+
+def add_addresses(c: sqlite3.Connection, path: Path) -> None:
+    """Add Overture address records (one JSON object per line) to the index, one per street address."""
+    import json
+
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip().lstrip("\x1e")
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+                number, street = str(r["n"]).strip(), str(r["s"]).strip()
+                lon, lat, postcode, city = float(r["x"]), float(r["y"]), r.get("p") or "", r.get("c") or ""
+            except Exception:
+                continue
+            if not number or not street:
+                continue
+            name = f"{number} {pretty_street(street)}"
+            extra = " ".join(x for x in (city, postcode) if x)
+            # Apartment units share one entry: same number, street and postcode.
+            cell = f"{postcode}:{round(lon, 3)}:{round(lat, 3)}"
+            cur = c.execute("INSERT OR IGNORE INTO places (name, kind, layer, lon, lat, rank, cell, extra) "
+                            "VALUES (?,?,?,?,?,?,?,?)", (name, "address", "addresses", lon, lat, 85, cell, extra))
+            if cur.rowcount:
+                # Index the abbreviated form too, so "1530 gough st" finds "1530 Gough Street".
+                c.execute("INSERT INTO places_fts (rowid, name) VALUES (?, ?)",
+                          (cur.lastrowid, f"{name} {number} {street} {extra}"))
+
+
 def build_index(
-    files: list[tuple[Path, int | None, set[str]]], db: Path, progress=None
+    files: list[tuple[Path, int | None, set[str]]], db: Path, progress=None, addresses: list[Path] = ()
 ) -> int:
     """Index named features. Each entry is (map file, which zoom to read or None for every zoom,
     which layers). Returns the number of places stored."""
@@ -246,6 +326,11 @@ def build_index(
                     c.commit()
                     if progress:
                         progress(path.name, done)
+    for path in addresses:
+        if path.exists():
+            if progress:
+                progress(path.name, 0)
+            add_addresses(c, path)
     c.commit()
     count = c.execute("SELECT count(*) FROM places").fetchone()[0]
     c.close()
@@ -260,6 +345,7 @@ BIG_KINDS = {"park", "nature_reserve", "national_park", "aerodrome", "university
              "golf_course", "cemetery", "forest", "stadium", "protected_area", "garden"}
 
 KIND_LABEL = {
+    "address": "Address",
     "aerodrome": "Airport",
     "country": "Country",
     "region": "Region",
@@ -351,7 +437,9 @@ def search(
                           (r["name"], r["lat"] - 6, r["lat"] + 6, r["lon"] - 6, r["lon"] + 6,
                            r["lat"], r["lat"], r["lon"], r["lon"])).fetchone()
             near = n["name"] if n else None
-        if not (r["layer"] == "places" and r["rank"] < 30):
+        if r["layer"] == "addresses":
+            near = r["extra"] or None  # its city and postcode
+        elif not (r["layer"] == "places" and r["rank"] < 30):
             n = c.execute(
                 "SELECT name FROM places WHERE layer='places' AND kind IN ('locality','neighbourhood','macrohood') "
                 "AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? ORDER BY "
@@ -379,6 +467,7 @@ def search(
                 if r["layer"] == "places"
                 else 14 if r["layer"] in BIG_LAYERS or r["kind"] in BIG_KINDS
                 else 16 if r["layer"] == "roads"
+                else 18 if r["layer"] == "addresses"
                 else 17,
             }
         )

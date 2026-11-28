@@ -90,7 +90,7 @@ STATIC = APP_DIR / "static"
 sys.path.insert(0, str(APP_DIR))
 import archives as archive_store  # noqa: E402  (lives next to this file)
 import mapsearch  # noqa: E402
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 REPO = "jammastergirish/offlinenalanda"  # where new versions are published, as GitHub releases
 USER_AGENT = f"{NAME}/{VERSION} (offline library)"
 
@@ -835,6 +835,7 @@ def search_page(kiwix: Kiwix, q: str, start: int) -> bytes:
 # The browser draws them with MapLibre, straight from these files; no map server needed.
 
 PMTILES_VERSION = "1.31.2"
+OVERTURE_VERSION = "2.1.1"  # Overture Maps' download tool, run through uv for street addresses
 PMTILES_SHA256 = {  # from GitHub's record of the release files
     "arm64": "40528f7f616fcbf91207cd48c8fc023d213f6d86c0cbf1f748732803d1880f3d",
     "x86_64": "1f0dc02eee6c58312dd6c509faee1b5c32f0596568af1bf51f1b034e7a88a65b",
@@ -1085,12 +1086,60 @@ class MapUpdater:
             self.set(status="error", message=f"Map download failed: {e}", progress=None)
             return False
 
+    def address_file(self, area: dict) -> Path:
+        w, s_, e, n = area["bbox"]
+        return MAPS / "addresses" / f"{hashlib.sha1(f'{w},{s_},{e},{n}'.encode()).hexdigest()[:12]}.jsonl"
+
+    def fetch_addresses(self) -> list[Path]:
+        """Street addresses for each detailed area, from Overture Maps (largely OpenAddresses data).
+        Each area's file is kept and refreshed when the maps are. The whole-world option gets none:
+        the world's addresses would be hundreds of gigabytes."""
+        if self.cfg["maps"]["world_detail"]:
+            return []
+        files = []
+        wanted = {self.address_file(a) for a in self.cfg["maps"]["areas"]}
+        for old in (MAPS / "addresses").glob("*.jsonl"):
+            if old not in wanted:
+                old.unlink()  # that area was removed
+        for area in self.cfg["maps"]["areas"]:
+            f = self.address_file(area)
+            fresh = f.exists() and time.time() - f.stat().st_mtime < self.cfg["maps"]["refresh_days"] * 86400
+            if not fresh and online() and not PAUSE.is_set():
+                self.set(status="downloading", message=f"Downloading street addresses for {area['name']}…", progress=None)
+                f.parent.mkdir(parents=True, exist_ok=True)
+                part = f.with_suffix(".part")
+                w, s_, e, n = area["bbox"]
+                with open(LOGS / "addresses.log", "ab") as out:
+                    r = subprocess.run([uv_path(), "tool", "run", f"overturemaps@{OVERTURE_VERSION}", "download",
+                                        f"--bbox={w},{s_},{e},{n}", "-f", "geojsonseq", "--type=address",
+                                        "-o", str(part)], stdout=out, stderr=subprocess.STDOUT)
+                for leftover in f.parent.glob("*.state"):
+                    leftover.unlink()  # the download tool's own resume file
+                if r.returncode == 0 and part.exists():
+                    mapsearch.compact_addresses(part, f)  # keep only what search needs: about a tenth of the size
+                    part.unlink()
+                    log(f"maps: downloaded addresses for {area['name']}")
+                else:
+                    part.unlink(missing_ok=True)
+                    log(f"maps: couldn't download addresses for {area['name']} (see {LOGS / 'addresses.log'})")
+            if f.exists():
+                files.append(f)
+        return files
+
     def index_places(self) -> None:
-        """Rebuild the place-search index when the map files are newer than it."""
+        """Rebuild the place-search index when the map or address files are newer than it."""
         db = MAPS / "places.db"
         maps = [MAPS / "overview.pmtiles", MAPS / "detail.pmtiles"]
-        newest = max((f.stat().st_mtime for f in maps if f.exists()), default=0)
-        if not newest or (db.exists() and db.stat().st_mtime >= newest):
+        try:
+            addresses = self.fetch_addresses()
+        except Exception as e:
+            log(f"maps: address download failed: {e}")
+            addresses = sorted((MAPS / "addresses").glob("*.jsonl"))
+        newest = max((f.stat().st_mtime for f in maps + addresses if f.exists()), default=0)
+        indexed_with = db.with_suffix(".sources")
+        sources = "\n".join(sorted(str(f) for f in maps + addresses if f.exists()))
+        if not newest or (db.exists() and db.stat().st_mtime >= newest
+                          and indexed_with.exists() and indexed_with.read_text() == sources):
             return
         world = self.cfg["maps"]["world_detail"]
         self.set(status="indexing", message="Building the place search index…", progress=None)
@@ -1099,8 +1148,10 @@ class MapUpdater:
                  (maps[1], 10 if world else None, {"places"} if world else mapsearch.LAYERS)]
         try:
             n = mapsearch.build_index(files, db, lambda name, done: self.set(
-                message=f"Building the place search index… {done:,} map tiles read"))
-            log(f"maps: indexed {n:,} places for search")
+                message="Adding street addresses to search…" if name.endswith(".jsonl")
+                else f"Building the place search index… {done:,} map tiles read"), addresses=addresses)
+            indexed_with.write_text(sources)
+            log(f"maps: indexed {n:,} places and addresses for search")
         except Exception as e:
             log(f"maps: place index failed: {e}")
 
