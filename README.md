@@ -80,10 +80,31 @@ For Chat, install [Ollama](https://ollama.com) and pull a model, for example `ol
 offlinenalanda          # start it and open it in your browser
 offlinenalanda stop     # quit it
 offlinenalanda status   # what's installed and running
+offlinenalanda upgrade  # install the newest version of OfflineNalanda
 ```
 
 It opens at http://127.0.0.1:8700. OfflineNalanda runs only when you start it. If you'd like it to
 start when you log in, turn that on in **Settings**.
+
+## Updating
+
+OfflineNalanda checks once a day for a new version and tells you on its home page. Install it from
+**Settings**, or run `offlinenalanda upgrade`. Updating replaces only the app: your downloads,
+settings and chats stay as they are. If a new version gives you trouble, `offlinenalanda rollback`
+puts back the one you had before. (You can turn the daily check off in Settings.)
+
+Wikipedia, books and maps update themselves separately, as new versions of them come out.
+
+## Keeping the downloads on an external drive
+
+Full Wikipedia, maps and lessons can take hundreds of gigabytes. To keep them on another drive, open
+**Settings → Storage → Move downloads to another drive…** and choose the drive. OfflineNalanda pauses
+its downloads, copies everything, checks the copy, deletes the original, and restarts. Your settings,
+chats and the app itself stay on your Mac.
+
+If the drive isn't plugged in, OfflineNalanda says so and waits. It never starts re-downloading onto
+your Mac's own disk in the drive's place. Plug the drive back in and it carries on by itself.
+**Move downloads back to this Mac** reverses it.
 
 ## Privacy
 
@@ -96,12 +117,29 @@ start when you log in, turn that on in **Settings**.
 
 ## Where things are
 
-Everything lives in `~/OfflineNalanda`: downloaded books in `library/`, maps in `maps/`, saved chats in
-`chats/`, archive search indexes in `archives/`, logs in `logs/`, and your choices in `config.json`.
+The app, your choices (`config.json`), saved chats (`chats/`) and logs (`logs/`) live in `~/OfflineNalanda`.
+Downloads live there too unless you moved them to another drive: books in `library/`, maps in `maps/`,
+lessons in `kolibri/` and archive search indexes in `archives/`.
 
 To uninstall, quit OfflineNalanda, then delete `~/OfflineNalanda` and `~/.local/bin/offlinenalanda`.
 If you turned on "start when I log in", also delete
 `~/Library/LaunchAgents/com.offlinenalanda.app.plist`.
+
+## Development
+
+The app is plain Python run by [uv](https://docs.astral.sh/uv/), with no build step. To work on it:
+
+```bash
+git clone https://github.com/jammastergirish/offlinenalanda
+cd offlinenalanda
+uv run pytest                                            # the tests (about a second)
+OFFLINENALANDA_HOME=/tmp/on-dev uv run offlinenalanda.py run   # a separate copy for trying changes
+```
+
+The tests also run on GitHub for every push.
+
+To publish a new version: change `VERSION` in `offlinenalanda.py` (and in `pyproject.toml`), then
+create a GitHub release tagged `vX.Y.Z`. Installed copies find it within a day.
 
 ## Built on
 

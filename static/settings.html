@@ -72,6 +72,18 @@
         </p>
       </section>
 
+      <section class="card set" id="appbox">
+        <h2>OfflineNalanda</h2>
+        <p class="sub" id="appver"></p>
+        <div class="actions">
+          <button class="btn primary" id="appinstall" hidden>Install update and restart</button>
+          <button class="btn" id="appcheck">Check for a new version</button>
+        </div>
+        <p class="small muted" id="appmsg"></p>
+        <label class="toggle"><input type="checkbox" id="appauto" /> Check for new versions once a day</label>
+        <p class="small muted">Updating changes only the app. Your downloads, settings and chats stay as they are, and you can go back with <code>offlinenalanda rollback</code>.</p>
+      </section>
+
       <section class="card set">
         <h2>Running OfflineNalanda</h2>
         <p class="sub">OfflineNalanda runs only when you start it. You can have it start by itself when you log in.</p>
@@ -113,6 +125,13 @@
       <section class="card set">
         <h2>Storage</h2>
         <ul class="setlist" id="storage"></ul>
+        <p class="small" id="where"></p>
+        <div class="actions">
+          <button class="btn" id="movedrive">Move downloads to another drive…</button>
+          <button class="btn" id="moveback" hidden>Move downloads back to this Mac</button>
+        </div>
+        <p class="small muted" id="movemsg"></p>
+        <div class="bar" id="movebar" hidden><div></div></div>
         <p class="small muted" id="home"></p>
       </section>
 
@@ -196,7 +215,29 @@
             )
             .join("") +
           `<li><span>Free on this disk</span><span class="muted">${size(st.free)}</span></li>`;
-        $("home").textContent = `Everything lives in ${s.home}`;
+        const a = s.app;
+        $("appbox").hidden = !s.setup_done;
+        $("appver").textContent = a.available ? `You have version ${a.current}. Version ${a.latest} is available.` : `Version ${a.current}` + (a.checked ? " · the newest version" : "");
+        $("appinstall").hidden = !a.available;
+        $("appinstall").disabled = a.status === "installing" || a.status === "restarting";
+        $("appmsg").textContent = a.status === "installing" ? "Downloading the new version…" : a.status === "restarting" ? "Restarting…" : a.status === "error" ? "The update failed: " + a.error : "";
+        $("appauto").checked = s.check_app_updates;
+        if (a.status === "installing" || a.status === "restarting") setTimeout(load, 1500);
+        const d = s.data;
+        $("where").innerHTML = d.missing
+          ? `<span class="error">The drive with your downloads isn't connected: ${esc(d.path)}. Plug it in and OfflineNalanda carries on by itself.</span>`
+          : `Wikipedia, books, maps, lessons and archive indexes are in <b>${esc(d.path)}</b>${d.on_this_mac ? " on this Mac" : ""}.`;
+        $("moveback").hidden = d.on_this_mac || d.missing;
+        $("movedrive").hidden = d.missing;
+        const m = d.move || {};
+        const busy = m.status === "moving" || m.status === "restarting";
+        $("movedrive").disabled = $("moveback").disabled = busy;
+        $("movemsg").textContent = m.status && m.status !== "idle" ? m.message : "";
+        $("movemsg").className = "small " + (m.status === "error" ? "error" : "muted");
+        $("movebar").hidden = !(busy && m.total);
+        if (busy && m.total) $("movebar").firstElementChild.style.width = (100 * m.done) / m.total + "%";
+        $("home").textContent = `Your settings, saved chats and the app itself stay in ${s.home}.`;
+        if (busy) setTimeout(load, 1500);
 
         const wiki =
           s.wiki_choices.find((c) => c.id === s.wikipedia)?.size || 0;
@@ -207,7 +248,12 @@
       }
 
       async function load() {
-        s = await (await fetch("/api/settings")).json();
+        try {
+          s = await (await fetch("/api/settings")).json();
+        } catch {
+          setTimeout(load, 2000); // OfflineNalanda is restarting
+          return;
+        }
         draw();
       }
 
@@ -251,6 +297,35 @@
           return;
         }
         save({ world_detail: $("world").checked });
+      };
+      $("appcheck").onclick = async () => {
+        $("appmsg").textContent = "Checking…";
+        const r = await fetch("/api/app/check", { method: "POST", body: "{}" });
+        const d = await r.json();
+        await load();
+        if (d.error) $("appmsg").textContent = d.error;
+      };
+      $("appinstall").onclick = async () => {
+        await fetch("/api/app/update", { method: "POST", body: "{}" });
+        load();
+      };
+      $("appauto").onchange = () => save({ check_app_updates: $("appauto").checked });
+      async function move(body) {
+        const r = await fetch("/api/data/move", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const d = await r.json();
+        if (!r.ok) { $("movemsg").textContent = d.error; $("movemsg").className = "small error"; return; }
+        load();
+      }
+      $("movedrive").onclick = async () => {
+        $("movemsg").textContent = "A Finder window is open. It may be behind this one.";
+        const r = await (await fetch("/api/data/pick", { method: "POST", body: "{}" })).json();
+        if (r.error) { $("movemsg").textContent = r.error; return; }
+        if (!r.path) { $("movemsg").textContent = ""; return; }
+        if (!confirm(`Move all downloads to ${r.path}/OfflineNalanda Data? Downloads pause while it copies, then OfflineNalanda restarts. Keep the drive plugged in when you use OfflineNalanda.`)) { $("movemsg").textContent = ""; return; }
+        move({ path: r.path });
+      };
+      $("moveback").onclick = () => {
+        if (confirm("Move all downloads back to this Mac's own disk?")) move({ home: true });
       };
       $("login").onchange = () => save({ start_at_login: $("login").checked });
       $("quit").onclick = async () => {

@@ -18,6 +18,9 @@ After that:
   offlinenalanda stop       quit it
   offlinenalanda status     show what is installed and running
   offlinenalanda update     check for newer Wikipedia and books now
+  offlinenalanda upgrade    install the newest version of OfflineNalanda itself
+  offlinenalanda rollback   go back to the version you had before the last upgrade
+  offlinenalanda version    print which version you have
   offlinenalanda run        run in the foreground, printing what it does (for debugging)
 
 Whether OfflineNalanda starts when you log in is your choice, in Settings. It is off unless you turn it on.
@@ -53,20 +56,43 @@ from pathlib import Path
 
 NAME = "OfflineNalanda"
 LABEL = "com.offlinenalanda.app"  # launchd job name
+# HOME holds the app, your settings, saved chats and logs. It always stays on this Mac.
 HOME = Path(os.environ.get("OFFLINENALANDA_HOME", Path.home() / NAME)).expanduser()
-LIBRARY = HOME / "library"
 BIN = HOME / "bin"
 LOGS = HOME / "logs"
-MAPS = HOME / "maps"
 VENDOR = HOME / "vendor"  # map libraries, fonts and icons, downloaded once
 CHATS = HOME / "chats"  # one JSON file per saved conversation
 CONFIG_FILE = HOME / "config.json"
+
+
+def _data_dir() -> Path:
+    try:
+        d = json.loads(CONFIG_FILE.read_text()).get("data_dir")
+    except Exception:
+        d = None
+    return Path(d) if d else HOME
+
+
+# DATA holds the big downloads. It can live on an external drive (Settings → Storage).
+DATA = _data_dir()
+DATA_PARTS = ["library", "maps", "kolibri", "archives"]
+LIBRARY = DATA / "library"
+MAPS = DATA / "maps"
+# Set while big data is being moved: every loop that writes data stops and waits.
+PAUSE = threading.Event()
+
+
+def data_available() -> bool:
+    """False when the big data lives on a drive that isn't plugged in."""
+    return DATA == HOME or DATA.is_dir()
 APP_DIR = Path(__file__).resolve().parent
 STATIC = APP_DIR / "static"
 sys.path.insert(0, str(APP_DIR))
 import archives as archive_store  # noqa: E402  (lives next to this file)
 import mapsearch  # noqa: E402
-USER_AGENT = f"{NAME}/0.1 (offline library)"
+VERSION = "0.2.0"
+REPO = "jammastergirish/offlinenalanda"  # where new versions are published, as GitHub releases
+USER_AGENT = f"{NAME}/{VERSION} (offline library)"
 
 KIWIX_VERSION = "3.8.2"
 ZIM_BASE = "https://download.kiwix.org/zim/"
@@ -77,6 +103,7 @@ DEFAULT_CONFIG = {
     "kolibri_port": 8702,
     "ollama_url": "http://127.0.0.1:11434",
     "check_every_hours": 24,
+    "check_app_updates": True,  # look for a newer OfflineNalanda once a day
     "keep_free_gb": 20,
     # Each collection is a folder on download.kiwix.org/zim/ plus a file-name prefix.
     # The updater keeps the newest dated file for each one.
@@ -217,7 +244,7 @@ class Kiwix:
         """Restart kiwix-serve if it crashes."""
         while True:
             time.sleep(15)
-            if not self.running() and self.zims():
+            if not PAUSE.is_set() and not self.running() and self.zims():
                 log("kiwix-serve is not running; starting it")
                 self.restart()
 
@@ -279,6 +306,9 @@ class Updater:
         self.wake.wait(20)  # let the web app come up first
         while True:
             self.wake.clear()
+            if PAUSE.is_set():
+                time.sleep(5)
+                continue
             unfinished = self.check_all()
             hours = self.cfg["check_every_hours"]  # 0 means only when you press "Check for updates"
             # An interrupted download (usually: the Mac went offline) is retried after 15 minutes.
@@ -346,6 +376,8 @@ class Updater:
                 stale.unlink()
         self.download(url, part, size, name, lambda: coll in self.cfg["collections"])
         self.verify(url, part, name)
+        if PAUSE.is_set():
+            raise RuntimeError("paused while your data moves")
         part.rename(dest)
         log(f"updater: installed {name}")
         if self.kiwix:
@@ -379,6 +411,8 @@ class Updater:
             with open(part, "ab" if done else "wb") as f:
                 last = 0.0
                 while chunk := r.read(4 << 20):
+                    if PAUSE.is_set():
+                        raise RuntimeError("paused while your data moves")
                     if not wanted():
                         raise RuntimeError("removed from the library, so the download stopped")
                     f.write(chunk)
@@ -950,6 +984,9 @@ class MapUpdater:
         self.wake.wait(25)
         while True:
             self.wake.clear()
+            if PAUSE.is_set():
+                time.sleep(5)
+                continue
             ok = self.check()
             self.wake.wait(6 * 3600 if ok else 15 * 60)
 
@@ -1087,6 +1124,9 @@ class MapUpdater:
             )
             while proc.poll() is None:
                 time.sleep(2)
+                if PAUSE.is_set():
+                    proc.kill()
+                    raise RuntimeError("paused while your data moves")
                 size = part.stat().st_size if part.exists() else 0
                 self.set(progress={"done": size, "total": 0})
         if proc.returncode != 0 or not part.exists():
@@ -1114,6 +1154,8 @@ class MapUpdater:
                 with open(part, "ab" if done else "wb") as f:
                     last = 0.0
                     while chunk := r.read(4 << 20):
+                        if PAUSE.is_set():
+                            raise RuntimeError("paused while your data moves")
                         if not self.cfg["maps"]["world_detail"]:
                             raise RuntimeError("whole-world download was switched off")
                         f.write(chunk)
@@ -1171,7 +1213,7 @@ def estimate_area(bbox: list[float]) -> int:
 # Lessons setting is on. You pick courses inside Kolibri itself.
 
 KOLIBRI_VERSION = "0.19.5"
-KOLIBRI_DIR = HOME / "kolibri"
+KOLIBRI_DIR = DATA / "kolibri"
 
 
 class Lessons:
@@ -1227,7 +1269,7 @@ class Lessons:
 
     def loop(self) -> None:
         while True:
-            want = self.cfg.get("kolibri") and self.cfg.get("setup_done")
+            want = self.cfg.get("kolibri") and self.cfg.get("setup_done") and not PAUSE.is_set()
             try:
                 if want and not self.exe.exists():
                     if not online():
@@ -1365,10 +1407,13 @@ def settings_view(cfg: dict) -> dict:
         "keep_free_gb": cfg["keep_free_gb"],
         "ollama_url": cfg["ollama_url"],
         "home": str(HOME),
+        "app": APP_UPDATE,
+        "check_app_updates": cfg.get("check_app_updates", True),
+        "data": {"path": str(DATA), "on_this_mac": DATA == HOME, "missing": not data_available(), "move": MOVE_STATE},
         "storage": {"Wikipedia and books": folder_size(LIBRARY), "Maps": folder_size(MAPS),
-                    "Lessons": folder_size(HOME / "kolibri"), "Saved chats": folder_size(CHATS),
-                    "Archive search indexes": folder_size(HOME / "archives"),
-                    "free": shutil.disk_usage(HOME).free},
+                    "Lessons": folder_size(KOLIBRI_DIR), "Saved chats": folder_size(CHATS),
+                    "Archive search indexes": folder_size(DATA / "archives"),
+                    "free": shutil.disk_usage(DATA if data_available() else HOME).free},
     }
 
 
@@ -1387,6 +1432,8 @@ def apply_settings(cfg: dict, body: dict, kiwix: Kiwix | None) -> None:
         cfg["ollama_url"] = str(body["ollama_url"]).rstrip("/")
     if "start_at_login" in body:
         set_login_item(bool(body["start_at_login"]))
+    if "check_app_updates" in body:
+        cfg["check_app_updates"] = bool(body["check_app_updates"])
     if "kolibri" in body:
         cfg["kolibri"] = bool(body["kolibri"])
     if "world_detail" in body:
@@ -1394,6 +1441,199 @@ def apply_settings(cfg: dict, body: dict, kiwix: Kiwix | None) -> None:
     if body.get("setup_done"):
         cfg["setup_done"] = True
     save_config(cfg)
+
+
+# ---------------------------------------------------------------- moving big data to another drive
+
+MOVE_STATE: dict = {"status": "idle"}
+
+
+def restart_self(app) -> None:
+    """Stop helper programs and start this app again in the same process (new settings, new code)."""
+    for proc in (app.kiwix.proc, app.lessons.proc):
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except Exception:
+                proc.kill()
+    log(f"{NAME} is restarting")
+    script = app_script() if app_script().exists() else Path(__file__).resolve()
+    os.execv(uv_path(), [uv_path(), "run", "--quiet", "--script", str(script), "run"])
+
+
+def same_device(a: Path, b: Path) -> bool:
+    return os.stat(a).st_dev == os.stat(b).st_dev
+
+
+def move_data(app, parent: Path) -> None:
+    """Copy the big data into parent/"OfflineNalanda Data" (or back into HOME), check it, then delete the old copy."""
+    target = HOME if parent == HOME else parent / f"{NAME} Data"
+    MOVE_STATE.update(status="moving", message="Pausing downloads…", done=0, total=0, error=None)
+    PAUSE.set()
+    try:
+        app.kiwix.stop()
+        app.lessons.stop()
+        time.sleep(6)  # let downloads and indexing notice the pause and stop writing
+        parts = [DATA / n for n in DATA_PARTS if (DATA / n).exists()]
+        total = sum(folder_size(p) for p in parts)
+        # Check space before creating anything, so a refused move leaves no empty folder behind.
+        free = shutil.disk_usage(parent).free
+        same_drive = same_device(parent, DATA)
+        needed = total * 1.05 + 100e6  # a little room to spare
+        if not same_drive and free < needed:
+            raise RuntimeError(f"it needs {needed / 1e9:.1f} GB free there, but only {free / 1e9:.1f} GB is free")
+        target.mkdir(parents=True, exist_ok=True)
+        MOVE_STATE.update(total=total, message=f"Moving {total / 1e9:.1f} GB…")
+        done = 0
+        for src in parts:
+            dst = target / src.name
+            if dst.exists():
+                raise RuntimeError(f"{dst} already exists; move it out of the way first")
+            if same_drive:
+                src.rename(dst)  # instant on the same drive
+                done += folder_size(dst)
+                continue
+            for f in sorted(src.rglob("*")):
+                rel = f.relative_to(src)
+                if f.is_dir():
+                    (dst / rel).mkdir(parents=True, exist_ok=True)
+                    continue
+                (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+                with open(f, "rb") as a, open(dst / rel, "wb") as b:
+                    while chunk := a.read(8 << 20):
+                        b.write(chunk)
+                        done += len(chunk)
+                        MOVE_STATE["done"] = done
+                shutil.copystat(f, dst / rel)
+            if folder_size(dst) != folder_size(src):
+                raise RuntimeError(f"the copy of {src.name} doesn't match the original, so nothing was deleted")
+        # Everything copied and checked: switch over, then remove the old copies.
+        cfg = app.cfg
+        if target == HOME:
+            cfg.pop("data_dir", None)
+        else:
+            cfg["data_dir"] = str(target)
+        save_config(cfg)
+        if not same_drive:
+            MOVE_STATE["message"] = "Removing the old copy…"
+            for src in parts:
+                shutil.rmtree(src, ignore_errors=True)
+        if DATA != HOME and not any(DATA.iterdir()):
+            DATA.rmdir()
+        MOVE_STATE.update(status="restarting", message="Done. Restarting…")
+        time.sleep(1)
+        restart_self(app)
+    except Exception as e:
+        log(f"move failed: {e}")
+        MOVE_STATE.update(status="error", message=f"The move stopped: {e}. Your data is still in {DATA}.")
+        PAUSE.clear()
+        app.kiwix.restart()
+
+
+def watch_drive(app) -> None:
+    """If the data drive is unplugged while running, pause everything and wait for it to come back."""
+    while data_available():
+        time.sleep(15)
+    log(f"The data drive was disconnected ({DATA}); pausing")
+    PAUSE.set()
+    app.kiwix.stop()
+    app.lessons.stop()
+    wait_for_drive(app)
+
+
+def wait_for_drive(app) -> None:
+    """While the data drive is unplugged, check every 10 seconds; restart once it's back."""
+    log(f"The data folder {DATA} isn't available. Is the drive plugged in? Waiting for it…")
+    while not data_available():
+        time.sleep(10)
+    log("The data drive is back")
+    restart_self(app)
+
+
+# ---------------------------------------------------------------- updating OfflineNalanda itself
+#
+# New versions are published as GitHub releases. Installing one downloads that release,
+# swaps it in for the app in ~/OfflineNalanda/app, keeps the old copy as app.previous
+# (so `offlinenalanda rollback` can undo it), and restarts. Your downloads and settings
+# are untouched.
+
+APP_UPDATE: dict = {"current": VERSION, "latest": None, "available": False, "checked": None, "status": "idle"}
+
+
+def version_tuple(v: str) -> tuple:
+    nums = [int(x) for x in re.findall(r"\d+", v)[:3]]
+    return tuple(nums + [0] * (3 - len(nums)))
+
+
+def check_app_update() -> dict:
+    try:
+        with http_get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=15,
+                      headers={"Accept": "application/vnd.github+json"}) as r:
+            rel = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise RuntimeError("no versions have been published yet") from None
+        raise
+    tag = rel["tag_name"]
+    APP_UPDATE.update(latest=tag.lstrip("v"), tag=tag, notes=rel.get("body") or "",
+                      available=version_tuple(tag) > version_tuple(VERSION), checked=time.time())
+    return APP_UPDATE
+
+
+def download_app(tag: str) -> Path:
+    """Download a release into ~/OfflineNalanda/app.new and return that folder."""
+    new = HOME / "app.new"
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir(parents=True)
+    with http_get(f"https://codeload.github.com/{REPO}/tar.gz/refs/tags/{tag}", timeout=120) as r:
+        data = r.read()
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        for m in t.getmembers():
+            parts = m.name.split("/", 1)
+            if len(parts) < 2 or not parts[1]:
+                continue
+            m.name = parts[1]  # drop GitHub's top folder, e.g. offlinenalanda-0.3.0/
+            t.extract(m, new, filter="data")
+    if not (new / "offlinenalanda.py").exists():
+        shutil.rmtree(new, ignore_errors=True)
+        raise RuntimeError("the downloaded release doesn't contain offlinenalanda.py")
+    return new
+
+
+def swap_in(new: Path) -> None:
+    app_dir, previous = HOME / "app", HOME / "app.previous"
+    shutil.rmtree(previous, ignore_errors=True)
+    if app_dir.exists():
+        app_dir.rename(previous)
+    new.rename(app_dir)
+
+
+def app_update_loop(cfg: dict) -> None:
+    time.sleep(60)
+    while True:
+        if cfg.get("check_app_updates", True):
+            try:
+                check_app_update()
+                if APP_UPDATE["available"]:
+                    log(f"A new version of {NAME} is available: {APP_UPDATE['latest']}")
+            except Exception:
+                pass  # offline, or no releases yet
+        time.sleep(86400)
+
+
+def install_app_update(app) -> None:
+    try:
+        APP_UPDATE["status"] = "installing"
+        tag = APP_UPDATE.get("tag") or check_app_update()["tag"]
+        swap_in(download_app(tag))
+        log(f"Installed {NAME} {tag}; restarting")
+        APP_UPDATE["status"] = "restarting"
+        time.sleep(1)
+        restart_self(app)
+    except Exception as e:
+        APP_UPDATE.update(status="error", error=str(e))
+        log(f"update failed: {e}")
 
 
 # ---------------------------------------------------------------- saved chats
@@ -1501,7 +1741,9 @@ class App:
             "ollama": {"running": ollama_ok, "models": n_models},
             "maps": self.maps.snapshot(),
             "lessons": {**self.lessons.state, "url": self.lessons.url},
-            "free_bytes": shutil.disk_usage(HOME).free,
+            "free_bytes": shutil.disk_usage(DATA if data_available() else HOME).free,
+            "data": {"path": str(DATA), "missing": not data_available(), "move": MOVE_STATE},
+            "app": APP_UPDATE,
         }
 
 
@@ -1825,6 +2067,29 @@ def make_handler(app: App):
                 save_config(app.cfg)
                 app.maps.wake.set()
                 return self.send_json({"ok": True})
+            if path == "/api/app/check":
+                try:
+                    return self.send_json(check_app_update())
+                except Exception as e:
+                    return self.send_json({**APP_UPDATE, "error": f"Couldn't check: {e}"}, 502)
+            if path == "/api/app/update":
+                threading.Thread(target=install_app_update, args=(app,), daemon=True).start()
+                return self.send_json({"ok": True})
+            if path == "/api/data/pick":
+                try:
+                    return self.send_json({"path": archive_store.pick_path("datadir")})
+                except Exception as e:
+                    return self.send_json({"error": str(e)}, 500)
+            if path == "/api/data/move":
+                if MOVE_STATE.get("status") in ("moving", "restarting"):
+                    return self.send_json({"error": "A move is already running"}, 409)
+                parent = HOME if body.get("home") else Path(str(body.get("path", ""))).expanduser()
+                if parent != HOME and (not parent.is_dir() or not os.access(parent, os.W_OK)):
+                    return self.send_json({"error": "Choose a folder you can write to"}, 400)
+                if parent != HOME and (parent == DATA or DATA in parent.parents):
+                    return self.send_json({"error": "That's inside the current data folder"}, 400)
+                threading.Thread(target=move_data, args=(app, parent), daemon=True).start()
+                return self.send_json({"ok": True})
             if path == "/api/settings":
                 apply_settings(app.cfg, body, app.kiwix)
                 app.updater.wake.set()
@@ -1901,8 +2166,11 @@ def make_handler(app: App):
 
 def cmd_run(_args) -> None:
     cfg = load_config()
-    for d in (LIBRARY, BIN, LOGS):
+    for d in (BIN, LOGS):
         d.mkdir(parents=True, exist_ok=True)
+    available = data_available()
+    if available:
+        LIBRARY.mkdir(parents=True, exist_ok=True)
     try:
         install_kiwix()
     except Exception as e:
@@ -1910,17 +2178,26 @@ def cmd_run(_args) -> None:
             f"Could not install kiwix-serve yet ({e}); the Library will start once it is installed."
         )
     kiwix = Kiwix(cfg["kiwix_port"])
-    kiwix.restart()
+    if available:
+        kiwix.restart()
     updater = Updater(cfg, kiwix)
     maps = MapUpdater(cfg)
     lessons = Lessons(cfg)
-    archives = archive_store.Archives(cfg, HOME, save_config)
+    archives = archive_store.Archives(cfg, DATA, save_config)
+    archive_store.PAUSE = PAUSE
     app = App(cfg, kiwix, updater, maps, lessons, archives)
-    threading.Thread(target=kiwix.watch, daemon=True).start()
-    threading.Thread(target=updater.loop, daemon=True).start()
-    threading.Thread(target=maps.loop, daemon=True).start()
-    threading.Thread(target=lessons.loop, daemon=True).start()
-    threading.Thread(target=archives.loop, daemon=True).start()
+    threading.Thread(target=app_update_loop, args=(cfg,), daemon=True).start()
+    if available:
+        threading.Thread(target=kiwix.watch, daemon=True).start()
+        threading.Thread(target=updater.loop, daemon=True).start()
+        threading.Thread(target=maps.loop, daemon=True).start()
+        threading.Thread(target=lessons.loop, daemon=True).start()
+        threading.Thread(target=archives.loop, daemon=True).start()
+        if DATA != HOME:
+            threading.Thread(target=watch_drive, args=(app,), daemon=True).start()
+    else:
+        # Don't create anything in the drive's place on this Mac's own disk: wait for the drive.
+        threading.Thread(target=wait_for_drive, args=(app,), daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", cfg["port"]), make_handler(app))
     server.daemon_threads = True
 
@@ -1947,7 +2224,7 @@ def cmd_run(_args) -> None:
     app.quit = lambda: threading.Thread(target=quit_app, daemon=True).start()
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
-    log(f"{NAME} is running at http://127.0.0.1:{cfg['port']}  (data in {HOME})")
+    log(f"{NAME} is running at http://127.0.0.1:{cfg['port']}  (settings in {HOME}, downloads in {DATA})")
     server.serve_forever()
 
 
@@ -2081,6 +2358,48 @@ def cmd_start(_args) -> None:
     print(f"OfflineNalanda is running at {url}")
 
 
+def cmd_upgrade(_args) -> None:
+    cfg = load_config()
+    info = check_app_update()
+    if not info["available"]:
+        print(f"{NAME} {VERSION} is the newest version.")
+        return
+    print(f"Installing {NAME} {info['latest']} (you have {VERSION})…")
+    swap_in(download_app(info["tag"]))
+    restart_if_running(cfg)
+
+
+def cmd_rollback(_args) -> None:
+    cfg = load_config()
+    previous = HOME / "app.previous"
+    if not previous.exists():
+        print("There's no previous version to go back to.")
+        return
+    current = HOME / "app"
+    tmp = HOME / "app.rolling-back"
+    current.rename(tmp)
+    previous.rename(current)
+    tmp.rename(previous)
+    print("Switched back to the previous version.")
+    restart_if_running(cfg)
+
+
+def restart_if_running(cfg: dict) -> None:
+    if running_url(cfg):
+        cmd_stop(None)
+        for _ in range(30):
+            time.sleep(0.5)
+            if not running_url(cfg):
+                break
+        start_background(cfg)
+        print("Restarted.")
+    print("Done. Run `offlinenalanda` to open it.")
+
+
+def cmd_version(_args) -> None:
+    print(f"{NAME} {VERSION}")
+
+
 def cmd_stop(_args) -> None:
     cfg = load_config()
     try:
@@ -2094,7 +2413,8 @@ def cmd_stop(_args) -> None:
 
 def cmd_status(_args) -> None:
     cfg = load_config()
-    print(f"Data folder:  {HOME}")
+    print(f"Settings and app:  {HOME}")
+    print(f"Downloads:         {DATA}" + ("" if data_available() else "  (drive not connected)"))
     print(f"kiwix-serve:  {'installed' if kiwix_bin().exists() else 'not installed'}")
     print(f"Starts at login: {'yes' if login_item_on() else 'no'}")
     for z in sorted(LIBRARY.glob("*.zim*")):
@@ -2121,6 +2441,9 @@ def main() -> None:
         ("stop", cmd_stop),
         ("run", cmd_run),
         ("update", cmd_update),
+        ("upgrade", cmd_upgrade),
+        ("rollback", cmd_rollback),
+        ("version", cmd_version),
         ("status", cmd_status),
     ]:
         sub.add_parser(name).set_defaults(fn=fn)

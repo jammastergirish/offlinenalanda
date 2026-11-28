@@ -35,6 +35,7 @@ SANDBOX_CSP = (
 def sandbox_csp(h) -> str:
     # A sandboxed page has no origin of its own, so 'self' would match nothing: name OfflineNalanda's address.
     return SANDBOX_CSP.format(self="http://" + h.headers.get("Host", "127.0.0.1"))
+PAUSE = threading.Event()  # replaced by the app's own pause switch at startup
 ARCHIVE_ID = re.compile(r"^[0-9a-f]{12}$")
 
 
@@ -750,6 +751,7 @@ def pick_path(kind: str) -> str | None:
         "drive": 'choose folder with prompt "Choose a Google Drive folder"',
         "x": 'choose file with prompt "Choose your X archive (.zip)" of type {"zip", "public.zip-archive"}',
         "xfolder": 'choose folder with prompt "Choose your unzipped X archive folder"',
+        "datadir": 'choose folder with prompt "Choose where to keep OfflineNalanda\'s downloads (for example an external drive)"',
     }
     script = f'tell application "System Events"\nactivate\nset p to POSIX path of ({prompts[kind]})\nend tell\nreturn p'
     r = subprocess.run(
@@ -852,6 +854,9 @@ class Archives:
     def loop(self) -> None:
         while True:
             self.wake.clear()
+            if PAUSE.is_set():
+                time.sleep(5)
+                continue
             for arc in list(self.all()):
                 if not self.available(arc):
                     self.state[arc["id"]] = {
@@ -887,6 +892,8 @@ class Archives:
         started = time.time()
 
         def progress(done, total):
+            if PAUSE.is_set():
+                raise RuntimeError("paused while your data moves")
             self.state[aid] = {
                 "status": "indexing",
                 "message": "Building the search index…",

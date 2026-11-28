@@ -1,0 +1,16 @@
+[project]
+name = "offlinenalanda"
+version = "0.2.0"
+description = "An offline library for your Mac."
+requires-python = ">=3.12"
+# Keep in step with the `# /// script` block at the top of offlinenalanda.py.
+dependencies = ["pypdf>=5", "pmtiles>=3.4"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

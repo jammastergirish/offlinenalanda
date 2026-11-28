@@ -16,6 +16,8 @@
         <p>Your library, on this Mac, with or without the internet.</p>
       </header>
 
+      <p class="card error" id="drivemsg" hidden></p>
+      <p class="card" id="updatemsg" hidden></p>
       <section class="cards">
         <article class="card">
           <h2>Library</h2>
@@ -92,6 +94,10 @@
           return;
         }
 
+        $("drivemsg").hidden = !s.data.missing;
+        $("updatemsg").hidden = !s.app.available;
+        $("updatemsg").innerHTML = `Version ${s.app.latest} of OfflineNalanda is available. <a href="/settings">Install it in Settings</a>.`;
+        $("drivemsg").textContent = `The drive with your downloads isn't connected (${s.data.path}). Plug it in and OfflineNalanda carries on by itself.`;
         const k = s.kiwix;
         $("kdot").className = "dot " + (k.running ? "on" : "off");
         $("kstate").textContent = k.running
