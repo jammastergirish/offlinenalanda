@@ -33,7 +33,7 @@
         <p class="small muted" id="mstate">Checking…</p>
         <div class="bar" id="mbar" hidden><div></div></div>
 
-        <h3>Areas in street-level detail</h3>
+        <h3 id="areastitle">Areas in street-level detail</h3>
         <ul class="areas" id="areas"></ul>
         <button class="btn primary" id="add">
           Download this area in detail
@@ -126,7 +126,7 @@
       }
 
       function areaShapes() {
-        const areas = state?.world_detail ? [] : state?.areas || [];
+        const areas = state?.areas || [];
         return {
           type: "FeatureCollection",
           features: areas.map((a) => {
@@ -212,17 +212,17 @@
 
         // Areas list.
         $("world").checked = state.world_detail;
-        $("areas").innerHTML = state.world_detail
-          ? '<li class="muted">The whole world is in detail.</li>'
-          : state.areas.length
+        $("areas").innerHTML = state.areas.length
             ? state.areas
                 .map(
                   (a, i) =>
                     `<li><a href="#" data-fly="${i}">${esc(a.name)}</a><button class="del" data-del="${i}" title="Remove this area">×</button></li>`,
                 )
                 .join("")
-            : '<li class="muted">None yet</li>';
-        $("add").disabled = state.world_detail;
+            : `<li class="muted">${state.world_detail ? "No areas yet. Add one to get its street addresses." : "None yet"}</li>`;
+        // With the whole world in detail, areas only add street addresses for search.
+        $("areastitle").textContent = state.world_detail ? "Street addresses for these areas" : "Areas in street-level detail";
+        $("add").textContent = state.world_detail ? "Add street addresses for this area" : "Download this area in detail";
       }
 
       $("areas").onclick = async (e) => {
@@ -265,8 +265,17 @@
           clamp(b.getNorth(), -85, 85),
         ];
         $("add").disabled = true;
-        $("hint").textContent = "Working out how big this area is…";
         try {
+          if (state.world_detail) {
+            // The map is already there; this only fetches the area's street addresses.
+            const name = prompt("Add street addresses for the area on screen. What should it be called?", `Area ${state.areas.length + 1}`);
+            if (name === null) return;
+            await fetch("/api/maps/areas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, bbox }) });
+            $("hint").textContent = "Added. Its street addresses download in a moment.";
+            refresh();
+            return;
+          }
+          $("hint").textContent = "Working out how big this area is…";
           const r = await fetch("/api/maps/estimate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },

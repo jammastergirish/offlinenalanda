@@ -266,9 +266,23 @@ def add_addresses(c: sqlite3.Connection, path: Path) -> None:
                           (cur.lastrowid, f"{name} {number} {street} {extra}"))
 
 
-def build_index(
-    files: list[tuple[Path, int | None, set[str]]], db: Path, progress=None, addresses: list[Path] = ()
-) -> int:
+def build_addresses(paths: list[Path], db: Path) -> int:
+    """Index street addresses on their own, so adding an area doesn't mean re-reading every map tile."""
+    tmp = db.with_suffix(".building")
+    tmp.unlink(missing_ok=True)
+    c = sqlite3.connect(tmp)
+    c.executescript(SCHEMA)
+    for path in paths:
+        if path.exists():
+            add_addresses(c, path)
+    c.commit()
+    count = c.execute("SELECT count(*) FROM places").fetchone()[0]
+    c.close()
+    tmp.replace(db)
+    return count
+
+
+def build_index(files: list[tuple[Path, int | None, set[str]]], db: Path, progress=None) -> int:
     """Index named features. Each entry is (map file, which zoom to read or None for every zoom,
     which layers). Returns the number of places stored."""
     from pmtiles.reader import MmapSource, Reader, all_tiles
@@ -288,6 +302,8 @@ def build_index(
             ).endswith("GZIP")
             done = 0
             for (z, x, y), data in all_tiles(src):
+                if zoom is not None and z > zoom:
+                    break  # tiles are stored in zoom order, so nothing further is needed
                 if zoom is not None and z != zoom:
                     continue
                 if gz or data[:2] == b"\x1f\x8b":
@@ -326,11 +342,6 @@ def build_index(
                     c.commit()
                     if progress:
                         progress(path.name, done)
-    for path in addresses:
-        if path.exists():
-            if progress:
-                progress(path.name, 0)
-            add_addresses(c, path)
     c.commit()
     count = c.execute("SELECT count(*) FROM places").fetchone()[0]
     c.close()
@@ -370,18 +381,26 @@ def search(
     lon: float | None = None,
     lat: float | None = None,
     limit: int = 12,
+    addresses_db: Path | None = None,
 ) -> list[dict]:
     words = re.findall(r"\w+", q, flags=re.UNICODE)
-    if not words or not db.exists():
+    has_addresses = addresses_db is not None and addresses_db.exists()
+    if not words or not (db.exists() or has_addresses):
         return []
     fts = " ".join(f'"{w}"' for w in words[:-1]) + f' "{words[-1]}"*'
-    c = sqlite3.connect(db)
+    c = sqlite3.connect(db if db.exists() else ":memory:")
     c.row_factory = sqlite3.Row
+    if not db.exists():
+        c.executescript(SCHEMA)  # only addresses so far: search an empty map index alongside them
     rows = c.execute(
         "SELECT * FROM places WHERE id IN (SELECT rowid FROM places_fts WHERE places_fts MATCH ? "
         "LIMIT 3000)",
         (fts,),
     ).fetchall()
+    if has_addresses:
+        c.execute("ATTACH DATABASE ? AS a", (str(addresses_db),))
+        rows += c.execute("SELECT * FROM a.places WHERE id IN (SELECT rowid FROM a.places_fts(?) LIMIT 3000)",
+                          (fts,)).fetchall()
     ql = q.strip().lower()
 
     # "cafe", "airports", "hospital": list the nearest places of that kind, like a map app does.

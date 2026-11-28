@@ -159,10 +159,27 @@ def test_addresses_are_compacted_indexed_and_found(tmp_path):
     assert m.compact_addresses(raw, small) == 3
     assert small.stat().st_size < raw.stat().st_size / 3
 
-    db = tmp_path / "places.db"
-    m.build_index([], db, addresses=[small])
-    for query in ("1530 gough", "1530 gough st", "1530 Gough Street"):
-        results = m.search(db, query, -122.42, 37.78)
+    addresses = tmp_path / "addresses.db"
+    assert m.build_addresses([small], addresses) == 2  # two flats in one building count once
+    no_map_index = tmp_path / "places.db"  # addresses work even before the map index exists
+    for query in ("1530 gough", "1530 gough st", "1530 Gough Street", "1530 Gough St, San Francisco"):
+        results = m.search(no_map_index, query, -122.42, 37.78, addresses_db=addresses)
         assert [(r["name"], r["type"], r["near"]) for r in results] == [
             ("1530 Gough Street", "Address", "San Francisco 94109")]
-    assert m.search(db, "12 st james", -122.42, 37.78)[0]["name"] == "12 St James Street"
+    assert m.search(no_map_index, "12 st james", -122.42, 37.78, addresses_db=addresses)[0]["name"] == "12 St James Street"
+
+
+def test_map_places_and_addresses_are_searched_together(tmp_path):
+    import json
+
+    places = make_db(tmp_path, [("Page Street", "minor_road", "roads", -122.43, 37.772, 80)])
+    raw = tmp_path / "raw.jsonl"
+    raw.write_text(json.dumps({"type": "Feature", "geometry": {"type": "Point", "coordinates": [-122.433, 37.772]},
+                               "properties": {"number": "1080", "street": "PAGE ST", "postcode": "94117",
+                                              "address_levels": [{"value": "CA"}, {"value": "San Francisco"}]}}))
+    small = tmp_path / "a.jsonl"
+    m.compact_addresses(raw, small)
+    addresses = tmp_path / "addresses.db"
+    m.build_addresses([small], addresses)
+    names = [r["name"] for r in m.search(places, "page st", -122.43, 37.77, addresses_db=addresses)]
+    assert names == ["Page Street", "1080 Page Street"]

@@ -22,7 +22,7 @@ wheels = [
 
 [[package]]
 name = "offlinenalanda"
-version = "0.3.0"
+version = "0.3.1"
 source = { virtual = "." }
 dependencies = [
     { name = "pmtiles" },

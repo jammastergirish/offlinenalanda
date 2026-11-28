@@ -90,7 +90,7 @@ STATIC = APP_DIR / "static"
 sys.path.insert(0, str(APP_DIR))
 import archives as archive_store  # noqa: E402  (lives next to this file)
 import mapsearch  # noqa: E402
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 REPO = "jammastergirish/offlinenalanda"  # where new versions are published, as GitHub releases
 USER_AGENT = f"{NAME}/{VERSION} (offline library)"
 
@@ -1091,11 +1091,9 @@ class MapUpdater:
         return MAPS / "addresses" / f"{hashlib.sha1(f'{w},{s_},{e},{n}'.encode()).hexdigest()[:12]}.jsonl"
 
     def fetch_addresses(self) -> list[Path]:
-        """Street addresses for each detailed area, from Overture Maps (largely OpenAddresses data).
-        Each area's file is kept and refreshed when the maps are. The whole-world option gets none:
-        the world's addresses would be hundreds of gigabytes."""
-        if self.cfg["maps"]["world_detail"]:
-            return []
+        """Street addresses for each area on your list, from Overture Maps (largely OpenAddresses data).
+        Each area's file is kept and refreshed when the maps are. With the whole world in detail the
+        list still counts: it says where you want addresses (the world's would be hundreds of gigabytes)."""
         files = []
         wanted = {self.address_file(a) for a in self.cfg["maps"]["areas"]}
         for old in (MAPS / "addresses").glob("*.jsonl"):
@@ -1126,34 +1124,54 @@ class MapUpdater:
                 files.append(f)
         return files
 
+    @staticmethod
+    def _stale(db: Path, sources: list[Path]) -> bool:
+        """True when an index is missing, older than its source files, or built from a different set."""
+        existing = [f for f in sources if f.exists()]
+        listed = db.with_suffix(".sources")
+        names = "\n".join(sorted(str(f) for f in existing))
+        newest = max((f.stat().st_mtime for f in existing), default=0)
+        return not (db.exists() and db.stat().st_mtime >= newest and listed.exists() and listed.read_text() == names)
+
+    @staticmethod
+    def _mark_built(db: Path, sources: list[Path]) -> None:
+        db.with_suffix(".sources").write_text("\n".join(sorted(str(f) for f in sources if f.exists())))
+
     def index_places(self) -> None:
-        """Rebuild the place-search index when the map or address files are newer than it."""
-        db = MAPS / "places.db"
+        """Keep the two search indexes current: map places (slow to build) and street addresses (fast).
+        They're separate so adding an area for addresses doesn't mean re-reading every map tile."""
         maps = [MAPS / "overview.pmtiles", MAPS / "detail.pmtiles"]
+        places_db = MAPS / "places.db"
+        if any(f.exists() for f in maps) and self._stale(places_db, maps):
+            world = self.cfg["maps"]["world_detail"]
+            self.set(status="indexing", message="Building the place search index…", progress=None)
+            files = [(maps[0], None, {"places"}),
+                     # The whole world in detail is too big to index every shop and street: towns only.
+                     (maps[1], 10 if world else None, {"places"} if world else mapsearch.LAYERS)]
+            try:
+                n = mapsearch.build_index(files, places_db, lambda name, done: self.set(
+                    message=f"Building the place search index… {done:,} map tiles read"))
+                self._mark_built(places_db, maps)
+                log(f"maps: indexed {n:,} places for search")
+            except Exception as e:
+                log(f"maps: place index failed: {e}")
         try:
             addresses = self.fetch_addresses()
         except Exception as e:
             log(f"maps: address download failed: {e}")
             addresses = sorted((MAPS / "addresses").glob("*.jsonl"))
-        newest = max((f.stat().st_mtime for f in maps + addresses if f.exists()), default=0)
-        indexed_with = db.with_suffix(".sources")
-        sources = "\n".join(sorted(str(f) for f in maps + addresses if f.exists()))
-        if not newest or (db.exists() and db.stat().st_mtime >= newest
-                          and indexed_with.exists() and indexed_with.read_text() == sources):
-            return
-        world = self.cfg["maps"]["world_detail"]
-        self.set(status="indexing", message="Building the place search index…", progress=None)
-        files = [(maps[0], None, {"places"}),
-                 # The whole world in detail is too big to index every shop and street: towns only.
-                 (maps[1], 10 if world else None, {"places"} if world else mapsearch.LAYERS)]
-        try:
-            n = mapsearch.build_index(files, db, lambda name, done: self.set(
-                message="Adding street addresses to search…" if name.endswith(".jsonl")
-                else f"Building the place search index… {done:,} map tiles read"), addresses=addresses)
-            indexed_with.write_text(sources)
-            log(f"maps: indexed {n:,} places and addresses for search")
-        except Exception as e:
-            log(f"maps: place index failed: {e}")
+        addresses_db = MAPS / "addresses.db"
+        if not addresses:
+            addresses_db.unlink(missing_ok=True)
+            addresses_db.with_suffix(".sources").unlink(missing_ok=True)
+        elif self._stale(addresses_db, addresses):
+            self.set(status="indexing", message="Adding street addresses to search…", progress=None)
+            try:
+                n = mapsearch.build_addresses(addresses, addresses_db)
+                self._mark_built(addresses_db, addresses)
+                log(f"maps: indexed {n:,} street addresses for search")
+            except Exception as e:
+                log(f"maps: address index failed: {e}")
 
     def extract(self, build: dict, dest: Path, args: list[str]) -> None:
         part = dest.with_name(dest.name + ".part")
@@ -1896,8 +1914,9 @@ def make_handler(app: App):
                     lon, lat = float(g("lon")), float(g("lat"))
                 except ValueError:
                     lon = lat = None
-                return self.send_json({"results": mapsearch.search(MAPS / "places.db", g("q"), lon, lat),
-                                       "indexed": (MAPS / "places.db").exists()})
+                return self.send_json({"results": mapsearch.search(MAPS / "places.db", g("q"), lon, lat,
+                                                                       addresses_db=MAPS / "addresses.db"),
+                                       "indexed": (MAPS / "places.db").exists() or (MAPS / "addresses.db").exists()})
             if path == "/api/maps":
                 return self.send_json(app.maps.snapshot())
             if path.startswith("/maps/files/"):
