@@ -23,16 +23,23 @@ updates itself when a newer version comes out.
 
 ### Maps
 
-OpenStreetMap for the whole world, with street-level detail for the areas you choose. Search for
-towns, streets, shops, parks, kinds of places ("cafe", "hospital") and street addresses
-("1530 Gough St"), like a map app. It doesn't give directions.
+OpenStreetMap for the whole world. Save the areas you care about and each one gets street-level
+maps and street addresses. Search for towns, streets, shops, parks, kinds of places ("cafe",
+"hospital") and street addresses ("1080 Page St"), like a map app. It doesn't give directions.
+
+![The offline map of San Francisco with a pin on 1080 Page Street, found by address search](docs/screenshots/maps-address.jpg)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/maps-address-search.jpg" alt="Typing 1080 page into map search suggests 1080 Page Street, San Francisco 94117"></td>
+    <td><img src="docs/screenshots/maps-cafes.jpg" alt="Searching for cafe lists the nearest cafes"></td>
+  </tr>
+</table>
 
 Addresses come from [Overture Maps](https://overturemaps.org), which gathers official open address
-data such as [OpenAddresses](https://openaddresses.io). They're downloaded for each area you choose
-in detail. Coverage depends on the country: it's good where governments publish their addresses
-(the US, for example) and thin or missing in many other places.
-
-![The offline map of San Francisco, with search results for cafes](docs/screenshots/maps.jpg)
+data such as [OpenAddresses](https://openaddresses.io). Coverage depends on the country: it's good
+where governments publish their addresses (the US, for example) and thin or missing in many other
+places.
 
 ### Chat
 

@@ -46,11 +46,11 @@
       <section class="card set">
         <h2>Maps</h2>
         <p class="sub">
-          A world map (about 45 MB) is always included. Add street-level detail
-          where you need it.
+          A world map (about 45 MB) is always included. Save the areas you care about to get
+          street-level maps and street addresses for them.
         </p>
         <ul class="setlist" id="areas"></ul>
-        <a class="btn" href="/maps">Choose areas on the map…</a>
+        <a class="btn" href="/maps">Save areas on the map…</a>
         <label class="toggle"
           ><input type="checkbox" id="world" /> The whole world in street-level
           detail (about 140 GB)</label
@@ -189,13 +189,11 @@
               .join("")
           : '<li class="muted">None yet</li>';
 
-        $("areas").innerHTML = s.maps.world_detail
-          ? '<li class="muted">The whole world is in detail.</li>'
-          : s.maps.areas.length
+        $("areas").innerHTML = s.maps.areas.length
             ? s.maps.areas
                 .map((a) => `<li><span>${esc(a.name)}</span></li>`)
                 .join("")
-            : '<li class="muted">No detailed areas yet</li>';
+            : '<li class="muted">No saved areas yet</li>';
         $("world").checked = s.maps.world_detail;
         $("kolibri").checked = s.kolibri;
         $("login").checked = s.start_at_login;

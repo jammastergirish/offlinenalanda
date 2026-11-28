@@ -33,14 +33,12 @@
         <p class="small muted" id="mstate">Checking…</p>
         <div class="bar" id="mbar" hidden><div></div></div>
 
-        <h3 id="areastitle">Areas in street-level detail</h3>
+        <h3>Saved areas</h3>
         <ul class="areas" id="areas"></ul>
-        <button class="btn primary" id="add">
-          Download this area in detail
-        </button>
+        <button class="btn primary" id="add">Save this area offline</button>
         <p class="small muted" id="hint">
-          Move and zoom the map to frame the area you want, then press the
-          button.
+          Saved areas get street-level maps and street addresses for search. Move and zoom the map
+          to frame the area you want, then press the button.
         </p>
 
         <label class="toggle world">
@@ -219,10 +217,7 @@
                     `<li><a href="#" data-fly="${i}">${esc(a.name)}</a><button class="del" data-del="${i}" title="Remove this area">×</button></li>`,
                 )
                 .join("")
-            : `<li class="muted">${state.world_detail ? "No areas yet. Add one to get its street addresses." : "None yet"}</li>`;
-        // With the whole world in detail, areas only add street addresses for search.
-        $("areastitle").textContent = state.world_detail ? "Street addresses for these areas" : "Areas in street-level detail";
-        $("add").textContent = state.world_detail ? "Add street addresses for this area" : "Download this area in detail";
+            : '<li class="muted">None yet</li>';
       }
 
       $("areas").onclick = async (e) => {
@@ -243,7 +238,7 @@
           const a = state.areas[del.dataset.del];
           if (
             !confirm(
-              `Remove “${a.name}”? Its street-level detail will be deleted to free space.`,
+              `Remove “${a.name}”? Its street-level maps and street addresses will be deleted to free space.`,
             )
           )
             return;
@@ -267,11 +262,11 @@
         $("add").disabled = true;
         try {
           if (state.world_detail) {
-            // The map is already there; this only fetches the area's street addresses.
-            const name = prompt("Add street addresses for the area on screen. What should it be called?", `Area ${state.areas.length + 1}`);
+            // The whole-world map already has this area's streets; saving it adds its addresses.
+            const name = prompt("What should this area be called?", `Area ${state.areas.length + 1}`);
             if (name === null) return;
             await fetch("/api/maps/areas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, bbox }) });
-            $("hint").textContent = "Added. Its street addresses download in a moment.";
+            $("hint").textContent = "Saved. Its street addresses download in a moment.";
             refresh();
             return;
           }
@@ -284,7 +279,7 @@
           const est = await r.json();
           if (!r.ok) throw new Error(est.error);
           const name = prompt(
-            `This area needs about ${size(est.bytes)}. What should it be called?`,
+            `This area's maps need about ${size(est.bytes)}, plus its street addresses. What should it be called?`,
             `Area ${state.areas.length + 1}`,
           );
           if (name === null) return;
@@ -309,7 +304,7 @@
         if (
           on &&
           !confirm(
-            "Download the whole world in street-level detail? It needs about 140 GB and replaces your separate areas while it's on.",
+            "Download the whole world in street-level detail? It needs about 140 GB. Your saved areas stay saved, so their street addresses keep working.",
           )
         ) {
           $("world").checked = false;
@@ -325,6 +320,8 @@
 
       // ---------- place search ----------
       let marker = null, results = [], timer;
+      // An address is in its city ("Address · San Francisco 94117"); other places are near one.
+      const where = (r) => (!r.near ? "" : r.type === "Address" ? " · " + esc(r.near) : " · near " + esc(r.near));
       async function findPlaces() {
         const q = $("mq").value.trim();
         if (!q || !map) { $("mresults").hidden = true; return; }
@@ -340,7 +337,7 @@
         }
         $("mresults").hidden = false;
         $("mresults").innerHTML = results.length
-          ? results.map((r, i) => `<li data-i="${i}"><b>${esc(r.name)}</b><span class="muted small">${esc(r.type)}${r.near ? " · near " + esc(r.near) : ""}</span></li>`).join("")
+          ? results.map((r, i) => `<li data-i="${i}"><b>${esc(r.name)}</b><span class="muted small">${esc(r.type)}${where(r)}</span></li>`).join("")
           : '<li class="muted">No places found. Search covers towns everywhere, and shops, parks and streets in your detailed areas.</li>';
       }
       function go(r) {
@@ -351,7 +348,7 @@
         marker?.remove();
         marker = new maplibregl.Marker({ color: dark ? "#e0874a" : "#b5521b" })
           .setLngLat([r.lon, r.lat])
-          .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<b>${esc(r.name)}</b><br><span style="color:#666">${esc(r.type)}${r.near ? " · near " + esc(r.near) : ""}</span>`))
+          .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<b>${esc(r.name)}</b><br><span style="color:#666">${esc(r.type)}${where(r)}</span>`))
           .addTo(map);
         marker.togglePopup();
       }
