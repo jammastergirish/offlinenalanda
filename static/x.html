@@ -21,6 +21,15 @@
       <form id="sform" class="big-search">
         <input id="q" placeholder="Search…" autocomplete="off" />
       </form>
+      <div class="calbar" id="calbar">
+        <button class="btn" id="calbtn" type="button">📅 Calendar</button>
+        <span class="chip" id="periodchip" hidden></span>
+      </div>
+      <section class="calendar card" id="calendar" hidden>
+        <div class="cal-years" id="calyears"></div>
+        <div class="cal-months" id="calmonths"></div>
+        <div class="cal-days" id="caldays" hidden></div>
+      </section>
       <div id="out"></div>
       <button class="btn more" id="more" hidden>Load more</button>
     </main>
@@ -99,7 +108,7 @@
           more = false;
         if (["tweets", "replies", "media"].includes(tab)) {
           const show = { tweets: "", replies: "all", media: "media" }[tab];
-          const d = await api(`/tweets?q=${q}&show=${show}&page=${page}`);
+          const d = await api(`/tweets?q=${q}&show=${show}&page=${page}&period=${period}`);
           html = d.tweets.map(tweet).join("");
           more = d.more;
         } else if (tab === "likes") {
@@ -162,6 +171,72 @@
           "</div>";
       }
 
+      // ---------- calendar: jump to posts by month or day ----------
+      let period = "", calYear = null, calMonth = null, months = [];
+      const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const showParam = () => ({ tweets: "", replies: "all", media: "media" })[tab] ?? "";
+      const hasDates = () => ["tweets", "replies", "media"].includes(tab);
+
+      async function loadCalendar() {
+        if ($("calendar").hidden || !hasDates()) return;
+        const q = encodeURIComponent($("q").value.trim());
+        const d = await api(`/calendar?q=${q}&show=${showParam()}&month=${calMonth || ""}`);
+        months = d.months;
+        const years = [...new Set(months.map((m) => m.ym.slice(0, 4)))];
+        if (!years.length) { $("calyears").innerHTML = '<span class="muted small">No posts</span>'; $("calmonths").innerHTML = ""; $("caldays").hidden = true; return; }
+        if (!calYear || !years.includes(calYear)) calYear = years[years.length - 1];
+        const perYear = (y) => months.filter((m) => m.ym.startsWith(y)).reduce((t, m) => t + m.n, 0);
+        $("calyears").innerHTML = years.map((y) => `<button type="button" class="calyear${y === calYear ? " on" : ""}" data-year="${y}">${y}<span>${perYear(y).toLocaleString()}</span></button>`).join("");
+        const counts = Object.fromEntries(months.filter((m) => m.ym.startsWith(calYear)).map((m) => [m.ym, m.n]));
+        const top = Math.max(1, ...Object.values(counts));
+        $("calmonths").innerHTML = MONTHS.map((name, i) => {
+          const ym = `${calYear}-${String(i + 1).padStart(2, "0")}`;
+          const n = counts[ym] || 0;
+          const shade = n ? 0.12 + (0.6 * n) / top : 0;
+          return `<button type="button" class="calcell${ym === calMonth ? " on" : ""}" data-month="${ym}" ${n ? "" : "disabled"}
+                    style="background: rgba(181, 82, 27, ${shade})"><b>${name}</b><span>${n ? n.toLocaleString() : ""}</span></button>`;
+        }).join("");
+        $("caldays").hidden = !calMonth;
+        if (calMonth) {
+          const dayCounts = Object.fromEntries(d.days.map((x) => [x.d, x.n]));
+          const [y, m] = calMonth.split("-").map(Number);
+          const first = new Date(y, m - 1, 1).getDay(); // 0 = Sunday
+          const inMonth = new Date(y, m, 0).getDate();
+          const dtop = Math.max(1, ...Object.values(dayCounts));
+          let cells = ["S", "M", "T", "W", "T", "F", "S"].map((w) => `<span class="calhead">${w}</span>`).join("");
+          cells += "<span></span>".repeat(first);
+          for (let day = 1; day <= inMonth; day++) {
+            const key = `${calMonth}-${String(day).padStart(2, "0")}`;
+            const n = dayCounts[key] || 0;
+            cells += `<button type="button" class="calday${key === period ? " on" : ""}" data-day="${key}" ${n ? "" : "disabled"}
+                        style="background: rgba(181, 82, 27, ${n ? 0.12 + (0.6 * n) / dtop : 0})" title="${n} post${n === 1 ? "" : "s"}">${day}</button>`;
+          }
+          $("caldays").innerHTML = cells;
+        }
+      }
+
+      function setPeriod(p) {
+        period = p;
+        const [y, m, d] = p.split("-");
+        $("periodchip").hidden = !p;
+        $("periodchip").innerHTML = p
+          ? `Showing ${d ? Number(d) + " " : ""}${MONTHS[Number(m) - 1]} ${y} <button type="button" id="clearperiod" title="Show all dates">×</button>`
+          : "";
+        load();
+        loadCalendar();
+      }
+
+      $("calbtn").onclick = () => { $("calendar").hidden = !$("calendar").hidden; loadCalendar(); };
+      $("calendar").addEventListener("click", (e) => {
+        const y = e.target.closest("[data-year]"), mo = e.target.closest("[data-month]"), dy = e.target.closest("[data-day]");
+        if (y) { calYear = y.dataset.year; calMonth = null; loadCalendar(); }
+        if (mo) { calMonth = mo.dataset.month; setPeriod(calMonth); }
+        if (dy) setPeriod(dy.dataset.day);
+      });
+      $("periodchip").addEventListener("click", (e) => {
+        if (e.target.closest("#clearperiod")) { calMonth = null; setPeriod(""); }
+      });
+
       document.body.addEventListener("click", (e) => {
         const t = e.target.closest("[data-tab]");
         const c = e.target.closest("[data-conv]");
@@ -176,7 +251,10 @@
               ? "Search is not available for messages yet"
               : "Search…";
           $("sform").hidden = tab === "dms";
+          $("calbar").hidden = !hasDates();
+          if (!hasDates()) $("calendar").hidden = true;
           load();
+          loadCalendar();
         }
         if (c) {
           e.preventDefault();
@@ -190,7 +268,7 @@
       let timer;
       $("q").addEventListener("input", () => {
         clearTimeout(timer);
-        timer = setTimeout(() => load(), 250);
+        timer = setTimeout(() => { load(); loadCalendar(); }, 250);
       });
       $("sform").onsubmit = (e) => {
         e.preventDefault();

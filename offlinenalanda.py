@@ -90,7 +90,7 @@ STATIC = APP_DIR / "static"
 sys.path.insert(0, str(APP_DIR))
 import archives as archive_store  # noqa: E402  (lives next to this file)
 import mapsearch  # noqa: E402
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 REPO = "jammastergirish/offlinenalanda"  # where new versions are published, as GitHub releases
 USER_AGENT = f"{NAME}/{VERSION} (offline library)"
 

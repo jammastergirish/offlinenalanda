@@ -1207,17 +1207,36 @@ class Archives:
                 row = c.execute("SELECT value FROM meta WHERE key='account'").fetchone()
                 h.send_json(json.loads(row[0]) if row else {})
                 return True
+            # Posts are filtered the same way for the list and the calendar, so their counts agree.
+            where, args = [], []
+            if q("q").strip():
+                where.append("rowid IN (SELECT rowid FROM tweets_fts WHERE tweets_fts MATCH ?)")
+                args.append(fts_query(q("q")))
+            if q("show") == "media":
+                where.append("media != '[]'")
+            elif q("show") != "all":
+                where.append("reply_to IS NULL")
+            local = "date, 'unixepoch', 'localtime'"  # calendar days in this Mac's time zone
+            if sub == "/calendar":
+                cond = ("WHERE " + " AND ".join(where)) if where else ""
+                try:
+                    months = c.execute(f"SELECT strftime('%Y-%m', {local}) AS ym, count(*) AS n FROM tweets {cond} "
+                                       "GROUP BY ym ORDER BY ym", args).fetchall()
+                    days = []
+                    if re.match(r"^\d{4}-\d{2}$", q("month")):
+                        days = c.execute(f"SELECT strftime('%Y-%m-%d', {local}) AS d, count(*) AS n FROM tweets "
+                                         f"{cond + ' AND' if cond else 'WHERE'} strftime('%Y-%m', {local}) = ? "
+                                         "GROUP BY d ORDER BY d", args + [q("month")]).fetchall()
+                except sqlite3.OperationalError:
+                    months, days = [], []
+                h.send_json({"months": [dict(r) for r in months], "days": [dict(r) for r in days]})
+                return True
             if sub == "/tweets":
-                where, args = [], []
-                if q("q").strip():
-                    where.append(
-                        "rowid IN (SELECT rowid FROM tweets_fts WHERE tweets_fts MATCH ?)"
-                    )
-                    args.append(fts_query(q("q")))
-                if q("show") == "media":
-                    where.append("media != '[]'")
-                elif q("show") != "all":
-                    where.append("reply_to IS NULL")
+                period = q("period")  # "2018-10" for a month, "2018-10-10" for a day
+                if re.match(r"^\d{4}-\d{2}(-\d{2})?$", period):
+                    fmt = "%Y-%m-%d" if len(period) == 10 else "%Y-%m"
+                    where.append(f"strftime('{fmt}', {local}) = ?")
+                    args.append(period)
                 try:
                     rows = c.execute(
                         "SELECT * FROM tweets "

@@ -170,3 +170,42 @@ def test_x_archive_from_a_zip_with_a_top_folder(tmp_path):
     assert text.startswith("Harvest")
     assert json.loads(media)[0]["file"] == "data/tweets_media/1-abc.jpg"
     assert a.XSource(str(z)).read("data/tweets_media/1-abc.jpg") == b"jpg"
+
+
+def test_x_calendar_counts_and_date_filter(tmp_path, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")  # calendar days use the Mac's time zone; pin it for the test
+    import time as _time
+    _time.tzset()
+    z = tmp_path / "twitter.zip"
+    tweets = [{"tweet": {"id_str": str(i), "created_at": when, "full_text": f"post {i}", "favorite_count": "0",
+                         "retweet_count": "0", "entities": {"urls": []}}}
+              for i, when in enumerate(["Wed Oct 10 20:19:24 +0000 2018", "Thu Oct 11 08:00:00 +0000 2018",
+                                        "Thu Oct 11 09:00:00 +0000 2018", "Mon Jan 07 12:00:00 +0000 2019"])]
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("data/tweets.js", js("tweets", tweets))
+    archives = a.Archives({"archives": []}, tmp_path, lambda cfg: None)
+    arc = archives.add("x", "X archive", [str(z)])
+    archives.dir.mkdir(parents=True, exist_ok=True)  # the app makes this before indexing
+    a.index_x(arc, archives.db(arc["id"]), lambda *x: None)
+
+    class H:
+        headers = {}
+
+        def send_json(self, obj, code=200):
+            self.out = obj
+
+        def send_error(self, code):
+            self.out = code
+
+    def get(path, **qs):
+        h = H()
+        archives.route(h, "GET", f"/api/archives/{arc['id']}{path}", {k: [v] for k, v in qs.items()}, {})
+        return h.out
+
+    cal = get("/calendar", month="2018-10")
+    assert cal["months"] == [{"ym": "2018-10", "n": 3}, {"ym": "2019-01", "n": 1}]
+    assert cal["days"] == [{"d": "2018-10-10", "n": 1}, {"d": "2018-10-11", "n": 2}]
+    assert [t["text"] for t in get("/tweets", period="2018-10-11")["tweets"]] == ["post 2", "post 1"]
+    assert len(get("/tweets", period="2018-10")["tweets"]) == 3
+    assert len(get("/tweets", period="nonsense")["tweets"]) == 4  # a bad period is ignored, not an error
+    assert get("/calendar", q="post 3")["months"] == [{"ym": "2019-01", "n": 1}]  # counts follow the search
