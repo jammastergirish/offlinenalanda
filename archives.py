@@ -529,7 +529,9 @@ class XSource:
         return self.zip.read(full) if self.zip else (self.path / full).read_bytes()
 
     def exists(self, name: str) -> bool:
-        return name in self.names
+        if not hasattr(self, "_nameset"):
+            self._nameset = set(self.names)
+        return name in self._nameset
 
     def js(self, name: str):
         """Archive data files are JavaScript: 'window.YTD.tweets.part0 = [ ... ]'."""
@@ -778,6 +780,20 @@ class Archives:
         self.state: dict[str, dict] = {}
         self.wake = threading.Event()
         self.cfg.setdefault("archives", [])
+        self._sources: dict[str, tuple[float, "XSource"]] = {}
+        self._sources_lock = threading.Lock()
+
+    def x_source(self, arc: dict) -> "XSource":
+        """An opened X archive, reused across requests, reopened if the archive changes on disk."""
+        path = arc["paths"][0]
+        stamp = Path(path).stat().st_mtime
+        with self._sources_lock:
+            cached = self._sources.get(path)
+            if not cached or cached[0] != stamp:
+                if cached:
+                    cached[1].close()
+                self._sources[path] = (stamp, XSource(path))
+            return self._sources[path][1]
 
     # ---- registry
     def all(self) -> list[dict]:
@@ -1289,16 +1305,15 @@ class Archives:
             if not re.match(r"^data/[\w-]+/[\w.\-]+$", name):
                 h.send_error(404)
                 return True
-            src = XSource(arc["paths"][0])
-            try:
-                if not src.exists(name):
-                    h.send_error(404)
-                    return True
-                ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
-                send_bytes(
-                    h, src.read(name), ctype, {"X-Content-Type-Options": "nosniff"}
-                )
-            finally:
-                src.close()
+            # Listing an archive's files is slow (a zip's index, or thousands of files in a folder),
+            # so each archive is opened once and reused for every photo and video.
+            src = self.x_source(arc)
+            if not src.exists(name):
+                h.send_error(404)
+                return True
+            ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            send_bytes(
+                h, src.read(name), ctype, {"X-Content-Type-Options": "nosniff"}
+            )
             return True
         return False
